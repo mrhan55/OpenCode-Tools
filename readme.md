@@ -2,6 +2,8 @@
 
 Unofficial helper CLI untuk mengelola **Custom Provider (CPS)** dan **`AGENTS.md`** pada [OpenCode](https://opencode.ai).
 
+<img width="643" height="671" alt="Screenshot 2026-12-05 222607" src="https://github.com/user-attachments/assets/29197b5c-c351-4fbc-b32c-7c731086b6b2" />
+
 ## Dukungan Sistem & Versi
 
 Cukup gunakan **satu perintah instalasi yang sama**—installer akan mendeteksi sistem Anda secara otomatis:
@@ -27,7 +29,7 @@ Setelah selesai, jalankan tool dengan perintah:
 opencode-tools
 ```
 
-## Fitur Utama
+## Fitur Utama (v0.1.2)
 
 ### CPS (Custom Provider Setting)
 
