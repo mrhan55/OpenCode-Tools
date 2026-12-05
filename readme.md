@@ -1,6 +1,7 @@
 # OpenCode Tools by NETMEDIA
 
 Unofficial helper CLI untuk mengelola **Custom Provider (CPS)** dan **`AGENTS.md`** pada [OpenCode](https://opencode.ai) di lingkungan Linux / Proxmox LXC.
+<img width="741" height="691" alt="Screenshot 2026-12-05 182906" src="https://github.com/user-attachments/assets/6d760d93-6b8d-447f-92e8-832de1159228" />
 
 ## Fitur Utama
 
