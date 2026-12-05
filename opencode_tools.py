@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, os, re, shutil, socket, subprocess, time, urllib.request, urllib.error
+import json, os, re, shutil, socket, subprocess, sys, time, urllib.request, urllib.error
 
 CFG = os.path.expanduser("~/.config/opencode/opencode.json")
 SFILE = os.path.expanduser("~/.config/opencode/.sync_settings.json")
@@ -28,12 +28,28 @@ def set_timeout():
     except ValueError:
         print(f"{R}[!] Masukkan angka bulat minimal 5 detik.{X}")
 
+def is_v2_cli():
+    try:
+        out = subprocess.check_output(["opencode", "--version"], stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
+        return out.startswith("2.")
+    except Exception:
+        return False
+
+def schema_keys(cfg):
+    if "providers" in cfg and "provider" not in cfg:
+        return "providers", "settings", "V2"
+    if "provider" in cfg:
+        return "provider", "options", "V1"
+    return ("providers", "settings", "V2") if is_v2_cli() else ("provider", "options", "V1")
+
 def load_cfg():
     if not os.path.exists(CFG):
-        return {"$schema": "https://opencode.ai/config.json", "provider": {}}
+        rk = "providers" if is_v2_cli() else "provider"
+        return {"$schema": "https://opencode.ai/config.json", rk: {}}
     with open(CFG) as f: d = json.load(f)
     d.setdefault("$schema", "https://opencode.ai/config.json")
-    d.setdefault("provider", {})
+    rk, _, _ = schema_keys(d)
+    d.setdefault(rk, {})
     return d
 
 def save_cfg(cfg):
@@ -55,7 +71,8 @@ def mask(k):
     return k or "-"
 
 def list_p(cfg):
-    ps = cfg["provider"]
+    rk, ok, _ = schema_keys(cfg)
+    ps = cfg[rk]
     if not ps:
         print("\nBelum ada provider.")
         return []
@@ -63,17 +80,18 @@ def list_p(cfg):
     keys = list(ps.keys())
     for i, pid in enumerate(keys, 1):
         pv = ps[pid]
-        opt = pv.get("options", {})
+        opt = pv.get(ok, {})
         print(f" {i}. {pid} ({pv.get('name', pid)}) | {opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {len(pv.get('models', {}))} model")
     return keys
 
 def detail_p(cfg):
-    ps = cfg["provider"]
+    rk, ok, _ = schema_keys(cfg)
+    ps = cfg[rk]
     if not ps:
         print("\nBelum ada provider.")
     else:
         for idx, (pid, pv) in enumerate(ps.items(), 1):
-            opt = pv.get("options", {})
+            opt = pv.get(ok, {})
             ms = list(pv.get("models", {}).keys())
             print(f"\n{C}[{idx}] {pid} ({pv.get('name', pid)}){X} | {opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {len(ms)} model")
             if not ms: print("    (Belum ada model, silakan Sync dulu)")
@@ -95,8 +113,9 @@ def pick_p(cfg, prompt="Pilih nomor [0/back kembali]: "):
     return None
 
 def sync_pid(cfg, pid):
-    p = cfg["provider"][pid]
-    opt = p.get("options", {})
+    rk, ok, _ = schema_keys(cfg)
+    p = cfg[rk][pid]
+    opt = p.get(ok, {})
     url, key = opt.get("baseURL", ""), opt.get("apiKey", "")
     if not url:
         print(f"{Y}[!] {pid}: baseURL kosong, dilewati.{X}")
@@ -127,13 +146,14 @@ def sync_pid(cfg, pid):
     return False
 
 def add_p(cfg):
+    rk, ok, _ = schema_keys(cfg)
     pid = name = url = key = ""
     step = 0
     while step < 4:
         if step == 0:
             v = input("ID provider (contoh: 9router | 0/back menu): ").strip()
             if not v or v.lower() in ("0", "back", "b"): return
-            if v in cfg["provider"]:
+            if v in cfg[rk]:
                 print("ID sudah ada.")
                 continue
             pid = v; step = 1
@@ -150,15 +170,16 @@ def add_p(cfg):
             v = input("API Key opsional ('back' ulang URL): ").strip()
             if v.lower() in ("0", "back", "b"): step = 2; continue
             key = v; step = 4
-    cfg["provider"][pid] = {"npm": "@ai-sdk/openai-compatible", "name": name, "options": {"baseURL": url, "apiKey": key}, "models": {}}
+    cfg[rk][pid] = {"npm": "@ai-sdk/openai-compatible", "name": name, ok: {"baseURL": url, "apiKey": key}, "models": {}}
     sync_pid(cfg, pid)
     save_cfg(cfg)
 
 def update_p(cfg):
+    rk, ok, _ = schema_keys(cfg)
     while True:
         pid = pick_p(cfg)
         if not pid: return
-        opt = cfg["provider"][pid].setdefault("options", {})
+        opt = cfg[rk][pid].setdefault(ok, {})
         nu = nk = ""
         step = 0
         while step < 2:
@@ -178,9 +199,10 @@ def update_p(cfg):
         return
 
 def del_p(cfg):
+    rk, _, _ = schema_keys(cfg)
     pid = pick_p(cfg)
     if pid and input(f"Hapus '{pid}'? (y/N): ").strip().lower() == "y":
-        del cfg["provider"][pid]
+        del cfg[rk][pid]
         save_cfg(cfg)
         print(f"{G}[OK] '{pid}' dihapus.{X}")
 
@@ -226,6 +248,24 @@ def agents_init():
     save_apath(path)
     print(f"{G}[OK] AGENTS.md dipasang di: {path}{X}")
 
+def install_nano():
+    pre = "" if ("com.termux" in os.environ.get("PREFIX", "") or os.geteuid() == 0 or not shutil.which("sudo")) else "sudo "
+    if "com.termux" in os.environ.get("PREFIX", "") and shutil.which("pkg"):
+        cmd = "pkg install -y nano"
+    elif sys.platform == "darwin" and shutil.which("brew"):
+        cmd = "brew install nano"
+    elif shutil.which("apt-get"):
+        cmd = f"{pre}apt-get update && {pre}apt-get install -y nano"
+    elif shutil.which("pacman"):
+        cmd = f"{pre}pacman -Sy --noconfirm nano"
+    elif shutil.which("dnf"):
+        cmd = f"{pre}dnf install -y nano"
+    elif shutil.which("apk"):
+        cmd = f"{pre}apk add --no-cache nano"
+    else:
+        return False
+    return subprocess.call(cmd, shell=True) == 0
+
 def agents_edit():
     found = find_agents()
     if not found:
@@ -252,8 +292,8 @@ def agents_edit():
             return
     if not shutil.which("nano"):
         print(f"{Y}[*] nano belum terpasang, menginstal nano...{X}")
-        if subprocess.call("apt-get update && apt-get install -y nano", shell=True) != 0:
-            print(f"{R}[ERR] Gagal menginstal nano.{X}")
+        if not install_nano():
+            print(f"{R}[ERR] Gagal menginstal nano. Edit manual: {path}{X}")
             return
     subprocess.call(["nano", path])
 
@@ -270,9 +310,10 @@ def box(title, items):
 def main():
     while True:
         cfg = load_cfg()
+        rk, _, ver = schema_keys(cfg)
         t = get_timeout()
-        n_prov = len(cfg["provider"])
-        n_mod = sum(len(v.get("models", {})) for v in cfg["provider"].values())
+        n_prov = len(cfg[rk])
+        n_mod = sum(len(v.get("models", {})) for v in cfg[rk].values())
         sub = "OpenCode Tools — Unofficial Helper CLI".center(50)
         sep = "─" * 50
         print()
@@ -286,8 +327,8 @@ def main():
         print(f"{B}{sep}{X}")
         print(f"{W}{sub}{X}")
         print(f"{B}{sep}{X}")
-        print(f" {C}Host   :{X} {socket.gethostname()}")
-        print(f" {C}Status :{X} {n_prov} Provider | {n_mod} Model")
+        print(f" {C}Host   :{X} {socket.gethostname()} ({ver})")
+        print(f" {C}Status : {X}{n_prov} Provider | {n_mod} Model")
         print(f" {C}GitHub :{X} https://github.com/mrhan55")
         print(f"{B}{sep}{X}")
         box("CPS (Custom Provider Setting)", [
@@ -307,7 +348,7 @@ def main():
         c = input(f"{Y}Pilih menu [A, 0-8]: {X}").strip().lower()
         if c == "a": set_timeout()
         elif c == "1":
-            if any([sync_pid(cfg, p) for p in list(cfg["provider"])]): save_cfg(cfg)
+            if any([sync_pid(cfg, p) for p in list(cfg[rk])]): save_cfg(cfg)
         elif c == "2":
             p = pick_p(cfg)
             if p and sync_pid(cfg, p): save_cfg(cfg)
