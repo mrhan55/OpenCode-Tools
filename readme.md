@@ -89,6 +89,30 @@ opencode-tools
 * **\[6\] Hapus Model:** Menghapus model tertentu dari provider yang dipilih (otomatis beralih ke mode `Custom` agar model yang dihapus tidak langsung masuk lagi saat sync).
 * **\[7\] Lihat Daftar Provider & Model:** Menampilkan seluruh provider, mode (`Auto`/`Custom`), URL, API key (dimaskir), dan daftar modelnya sekaligus.
 * **Error Log:** Mencatat kegagalan sinkronisasi ke `~/.config/opencode/opencode-tools.log`.
+* **Auto-clear & jeda baca:** layar dibersihkan tiap kembali ke menu supaya output tidak menumpuk. Menu **[1]** dan **[2]** berhenti sejenak (`Tekan Enter ...`) agar log hasil sync sempat dibaca, sama seperti menu **[7]**. Lihat [Auto-Clear Layar](#auto-clear-layar).
+
+### Auto-Clear Layar
+
+Menu utama dibersihkan setiap kali digambar ulang, jadi output dari eksekusi
+sebelumnya tidak menumpuk dan banner tidak terdorong keluar layar.
+
+**Mematikan auto-clear** bila tidak diinginkan:
+
+```bash
+# khusus satu kali jalan
+OPENCODE_TOOLS_NO_CLEAR=1 opencode-tools
+
+# atau lewat NO_COLOR (sekaligus mematikan warna)
+NO_COLOR=1 opencode-tools
+
+# permanen untuk sesi shell
+export OPENCODE_TOOLS_NO_CLEAR=1
+opencode-tools
+```
+
+Auto-clear juga **otomatis tidak aktif** saat output dialihkan ke pipe atau file,
+misalnya `opencode-tools > log.txt`, supaya berkas log tetap utuh tanpa karakter
+escape.
 
 ### Update Mandiri
 
