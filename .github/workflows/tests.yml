@@ -1,0 +1,75 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Python 3.9 tidak tersedia di runner ubuntu-latest (24.04);
+          # pakai image 22.04 untuk versi ini.
+          - os: ubuntu-22.04
+            python: "3.9"
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.9"
+          - os: macos-latest
+            python: "3.10"
+          - os: macos-latest
+            python: "3.11"
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.13"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Syntax check
+        run: python -m py_compile opencode-tools.py
+
+      - name: Test suite
+        run: python tests/test_opencode_tools.py
+
+      - name: Version check
+        run: |
+          python opencode-tools.py --version
+          grep -q 'VERSION = "1.0.0"' opencode-tools.py
+
+  smoke:
+    name: Smoke test (mode non-interaktif)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Jalankan menu tanpa config (harus tidak crash)
+        run: |
+          export HOME="$(mktemp -d)"
+          echo "0" | python opencode-tools.py
+          echo "exit=$?"
+
+      - name: Bash syntax check installer
+        run: bash -n install.sh

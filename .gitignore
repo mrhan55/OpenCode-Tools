@@ -1,0 +1,19 @@
+# Byte-compiled / artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+
+# File uji sementara
+.probe/
+.venv-probe/
+*.tmp
+*.bak
+opencode.json.bak
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Log
+*.log

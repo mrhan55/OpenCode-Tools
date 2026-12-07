@@ -1,55 +1,142 @@
 #!/usr/bin/env python3
-import json, os, re, shutil, socket, subprocess, sys, time, urllib.request, urllib.error
+"""
+OpenCode Tools by NETMEDIA
+Unofficial helper CLI untuk mengelola Custom Provider (CPS) dan `AGENTS.md`
+pada OpenCode.
 
-CFG = os.path.expanduser("~/.config/opencode/opencode.json")
-SFILE = os.path.expanduser("~/.config/opencode/.sync_settings.json")
-APATHS = os.path.expanduser("~/.config/opencode/.agents_paths.json")
-LOGF = os.path.expanduser("~/.config/opencode/opencode-tools.log")
+Mendukung dua skema config OpenCode sekaligus (dideteksi otomatis):
+  - V1 : ~/.config/opencode/opencode.json -> `provider`  + `options`
+  - V2 : ~/.config/opencode/opencode.json -> `providers` + `settings`
 
-R, G, Y, B, C, W, X = "\033[91m", "\033[92m", "\033[93m", "\033[94m", "\033[96m", "\033[97m", "\033[0m"
+Python 3 stdlib saja. Tidak ada dependensi eksternal.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+VERSION = "1.0.0"
+
+HOME = os.path.expanduser("~")
+CFG = os.path.join(HOME, ".config", "opencode", "opencode.json")
+SFILE = os.path.join(HOME, ".config", "opencode", ".sync_settings.json")
+APATHS = os.path.join(HOME, ".config", "opencode", ".agents_paths.json")
+LOGF = os.path.join(HOME, ".config", "opencode", "opencode-tools.log")
+
+R, G, Y, B, C, W, D, X = (
+    "\033[91m", "\033[92m", "\033[93m", "\033[94m",
+    "\033[96m", "\033[97m", "\033[90m", "\033[0m",
+)
+
+BACK = ("0", "back", "b", "")
+DEFAULT_TIMEOUT = 60
+MIN_TIMEOUT = 5
+
+AGENTS_TEMPLATE = """# AGENTS.md
+
+## Aturan Umum
+- Jawab ringkas, jelas, dan langsung ke inti.
+- Jelaskan rencana sebelum mengubah banyak file.
+- Jangan ubah kredensial atau hapus data penting tanpa konfirmasi.
+- Utamakan verifikasi nyata (jalankan perintah) daripada klaim.
+"""
+
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+def _strip_ansi(text):
+    return re.sub(r"\033\[[0-9;]*m", "", text)
+
+
+def out(msg=""):
+    """Cetak ke stdout; buang ANSI bila output dialihkan ke pipe/file."""
+    tty = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    print(msg if tty else _strip_ansi(str(msg)))
+
+
+def is_back(raw):
+    return str(raw).strip().lower() in BACK
+
+
+# ---------------------------------------------------------------------------
+# Pengaturan (timeout + mode per provider)
+# ---------------------------------------------------------------------------
 
 def load_settings():
     try:
         with open(SFILE) as f:
             d = json.load(f)
         if isinstance(d, dict):
-            d.setdefault("timeout", 60)
-            d.setdefault("modes", {})
+            d.setdefault("timeout", DEFAULT_TIMEOUT)
+            if not isinstance(d.get("modes"), dict):
+                d["modes"] = {}
             return d
-    except Exception: pass
-    return {"timeout": 60, "modes": {}}
+    except Exception:
+        pass
+    return {"timeout": DEFAULT_TIMEOUT, "modes": {}}
+
+
+def _atomic_write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
 
 def save_settings(d):
-    os.makedirs(os.path.dirname(SFILE), exist_ok=True)
-    with open(SFILE, "w") as f:
-        json.dump(d, f, indent=2)
+    _atomic_write_json(SFILE, d)
+
 
 def get_timeout():
-    try: return max(5, int(load_settings().get("timeout", 60)))
-    except Exception: return 60
+    try:
+        return max(MIN_TIMEOUT, int(load_settings().get("timeout", DEFAULT_TIMEOUT)))
+    except (TypeError, ValueError):
+        return DEFAULT_TIMEOUT
+
 
 def set_timeout():
     cur = get_timeout()
-    print(f"\n{C}--- Pengaturan Timeout Sync ---{X}")
-    print(f"Timeout aktif saat ini : {Y}{cur} detik{X}")
-    print("Rekomendasi            : 30 - 120 detik")
-    raw = input("Masukkan timeout baru dalam detik [0/back kembali]: ").strip().lower()
-    if raw in ("0", "back", "b", ""): return
+    out(f"\n{C}--- Pengaturan Timeout Sync ---{X}")
+    out(f"Timeout aktif saat ini : {Y}{cur} detik{X}")
+    out("Rekomendasi            : 30 - 120 detik")
+    raw = input("Masukkan timeout baru dalam detik [0/back kembali]: ")
+    if is_back(raw):
+        return
     try:
-        val = int(raw)
-        if val < 5: raise ValueError
-        st = load_settings(); st["timeout"] = val; save_settings(st)
-        print(f"{G}[OK] Timeout sync diubah menjadi {val} detik.{X}")
+        val = int(raw.strip())
     except ValueError:
-        print(f"{R}[!] Masukkan angka bulat minimal 5 detik.{X}")
+        val = 0
+    if val < MIN_TIMEOUT:
+        out(f"{R}[!] Masukkan angka bulat minimal {MIN_TIMEOUT} detik.{X}")
+        return
+    st = load_settings()
+    st["timeout"] = val
+    save_settings(st)
+    out(f"{G}[OK] Timeout sync diubah menjadi {val} detik.{X}")
+
 
 def get_pmode(pid):
-    return load_settings()["modes"].get(pid, {"mode": "auto", "selected": []})
+    m = load_settings()["modes"].get(pid)
+    if not isinstance(m, dict):
+        return {"mode": "auto", "selected": []}
+    return {"mode": m.get("mode", "auto"), "selected": list(m.get("selected") or [])}
+
 
 def set_pmode(pid, mode, selected=None):
     st = load_settings()
     st["modes"][pid] = {"mode": mode, "selected": list(selected or [])}
     save_settings(st)
+
 
 def del_pmode(pid):
     st = load_settings()
@@ -57,123 +144,87 @@ def del_pmode(pid):
         del st["modes"][pid]
         save_settings(st)
 
+
+# ---------------------------------------------------------------------------
+# Deteksi skema config (V1 vs V2)
+# ---------------------------------------------------------------------------
+
 def is_v2_cli():
+    """True bila binary `opencode` versi 2.x terpasang."""
+    exe = shutil.which("opencode")
+    if not exe:
+        return False
     try:
-        out = subprocess.check_output(["opencode", "--version"], stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
-        return out.startswith("2.")
-    except Exception: return False
+        res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=3)
+        return (res.stdout or "").strip().startswith("2.")
+    except Exception:
+        return False
+
 
 def schema_keys(cfg):
-    if "providers" in cfg and "provider" not in cfg: return "providers", "settings", "V2"
-    if "provider" in cfg: return "provider", "options", "V1"
+    """Kembalikan (kunci_provider, kunci_options, label_versi)."""
+    if isinstance(cfg, dict):
+        if "providers" in cfg and "provider" not in cfg:
+            return "providers", "settings", "V2"
+        if "provider" in cfg:
+            return "provider", "options", "V1"
     return ("providers", "settings", "V2") if is_v2_cli() else ("provider", "options", "V1")
+
 
 def load_cfg():
     if not os.path.exists(CFG):
         rk = "providers" if is_v2_cli() else "provider"
         return {"$schema": "https://opencode.ai/config.json", rk: {}}
-    with open(CFG) as f: d = json.load(f)
+    with open(CFG) as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        raise ValueError("opencode.json tidak berisi objek JSON di level atas")
     d.setdefault("$schema", "https://opencode.ai/config.json")
     rk, _, _ = schema_keys(d)
-    d.setdefault(rk, {})
+    if not isinstance(d.get(rk), dict):
+        d[rk] = {}
     return d
 
+
 def save_cfg(cfg):
-    os.makedirs(os.path.dirname(CFG), exist_ok=True)
-    if os.path.exists(CFG): open(CFG + ".bak", "w").write(open(CFG).read())
-    with open(CFG, "w") as f: json.dump(cfg, f, indent=2)
+    if os.path.exists(CFG):
+        shutil.copy2(CFG, CFG + ".bak")
+    _atomic_write_json(CFG, cfg)
+
+
+# ---------------------------------------------------------------------------
+# Networking
+# ---------------------------------------------------------------------------
 
 def fetch_models(url, key):
-    headers = {"User-Agent": "opencode-tools/1.0"}
-    if key: headers["Authorization"] = f"Bearer {key}"
+    headers = {"User-Agent": f"opencode-tools/{VERSION}"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url.rstrip("/") + "/models", headers=headers)
     with urllib.request.urlopen(req, timeout=get_timeout()) as r:
         data = json.loads(r.read().decode())
-    ids = [m["id"] for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
-    return {mid: {"name": mid} for mid in ids}
-
-def mask(k):
-    return k or "-"
-
-def list_p(cfg):
-    rk, ok, _ = schema_keys(cfg)
-    ps = cfg[rk]
-    if not ps:
-        print("\nBelum ada provider.")
-        return []
-    print("\nDaftar Provider:")
-    keys = list(ps.keys())
-    for i, pid in enumerate(keys, 1):
-        pv = ps[pid]; opt = pv.get(ok, {})
-        md = get_pmode(pid).get("mode", "auto")
-        tag = "Custom" if md == "custom" else "Auto"
-        print(f" {i}. {pid} ({pv.get('name', pid)}) [{tag}] | {opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {len(pv.get('models', {}))} model")
-    return keys
-
-def detail_p(cfg):
-    rk, ok, _ = schema_keys(cfg)
-    ps = cfg[rk]
-    if not ps:
-        print("\nBelum ada provider.")
+    if isinstance(data, dict):
+        rows = data.get("data") or data.get("models") or []
+    elif isinstance(data, list):
+        rows = data
     else:
-        for idx, (pid, pv) in enumerate(ps.items(), 1):
-            opt = pv.get(ok, {}); ms = list(pv.get("models", {}).keys())
-            md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
-            print(f"\n{C}[{idx}] {pid} ({pv.get('name', pid)}) [{md}]{X} | {opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {len(ms)} model")
-            if not ms: print("    (Belum ada model, silakan Sync dulu)")
-            else:
-                for i, m in enumerate(ms, 1): print(f"    {i:>2}. {m}")
-    input("\nTekan Enter untuk kembali ke menu utama...")
+        rows = []
+    ids = []
+    for m in rows:
+        if isinstance(m, dict):
+            mid = m.get("id") or m.get("name")
+            if mid:
+                ids.append(str(mid))
+        elif isinstance(m, str):
+            ids.append(m)
+    return {mid: {"name": mid} for mid in dict.fromkeys(ids)}
 
-def pick_p(cfg, prompt="Pilih nomor [0/back kembali]: "):
-    keys = list_p(cfg)
-    if not keys: return None
-    print(" 0. Kembali (atau ketik 'back')")
-    raw = input(prompt).strip().lower()
-    if raw in ("0", "back", "b", ""): return None
-    try:
-        idx = int(raw) - 1
-        if 0 <= idx < len(keys): return keys[idx]
-    except ValueError: pass
-    print(f"{R}[!] Pilihan tidak valid.{X}")
-    return None
-
-def select_models_ui(all_models, prev_sel=None):
-    ids = list(all_models.keys())
-    prev = set(prev_sel or [])
-    print(f"\n{C}--- Pilih Model ({len(ids)} tersedia) ---{X}")
-    for i, mid in enumerate(ids, 1):
-        mark = "*" if mid in prev else " "
-        print(f"  [{i:>2}] {mark} {mid}")
-    print("Ketik nomor dipisah koma/rentang (contoh: 1,3,5-7), 'all', atau '0/back' batal:")
-    raw = input("Pilihan model: ").strip().lower()
-    if raw in ("0", "back", "b", ""): return None
-    if raw == "all": return ids
-    chosen = []
-    try:
-        for part in raw.split(","):
-            part = part.strip()
-            if not part: continue
-            if "-" in part:
-                a, b = [int(x) for x in part.split("-", 1)]
-                for k in range(a, b + 1):
-                    if 1 <= k <= len(ids) and ids[k - 1] not in chosen: chosen.append(ids[k - 1])
-            else:
-                k = int(part)
-                if 1 <= k <= len(ids) and ids[k - 1] not in chosen: chosen.append(ids[k - 1])
-    except ValueError:
-        print(f"{R}[!] Format pilihan tidak valid.{X}")
-        return None
-    if not chosen:
-        print(f"{R}[!] Tidak ada model yang dipilih.{X}")
-        return None
-    return chosen
 
 def fetch_with_log(pid, url, key):
     try:
         models = fetch_models(url, key)
         if not models:
-            print(f"{Y}[!] {pid}: endpoint merespons OK tapi daftar model kosong.{X}")
+            out(f"{Y}[!] {pid}: endpoint merespons OK tapi daftar model kosong.{X}")
             return None
         return models
     except urllib.error.HTTPError as e:
@@ -187,105 +238,299 @@ def fetch_with_log(pid, url, key):
         msg = "Respons bukan JSON valid - pastikan Base URL berakhiran /v1"
     except Exception as e:
         msg = f"{type(e).__name__}: {e}"
-    print(f"{R}[ERR] {pid}: gagal sync -> {msg}{X}")
-    os.makedirs(os.path.dirname(LOGF), exist_ok=True)
-    with open(LOGF, "a") as lf:
-        lf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {pid} ({url}): {msg}\n")
+    out(f"{R}[ERR] {pid}: gagal sync -> {msg}{X}")
+    try:
+        os.makedirs(os.path.dirname(LOGF), exist_ok=True)
+        with open(LOGF, "a") as lf:
+            lf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {pid} ({url}): {msg}\n")
+    except OSError:
+        pass
     return None
+
+
+def mask(k):
+    if not k:
+        return "-"
+    if len(k) <= 8:
+        return k[:2] + "***"
+    return k[:4] + "***" + k[-4:]
+
+
+# ---------------------------------------------------------------------------
+# UI helpers
+# ---------------------------------------------------------------------------
+
+def list_p(cfg):
+    rk, ok, _ = schema_keys(cfg)
+    ps = cfg.get(rk) or {}
+    if not ps:
+        out("\nBelum ada provider.")
+        return []
+    out("\nDaftar Provider:")
+    keys = list(ps.keys())
+    for i, pid in enumerate(keys, 1):
+        pv = ps.get(pid) or {}
+        opt = pv.get(ok) or {}
+        tag = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
+        n = len(pv.get("models") or {})
+        out(f" {i}. {pid} ({pv.get('name', pid)}) [{tag}] | "
+            f"{opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {n} model")
+    return keys
+
+
+def detail_p(cfg):
+    rk, ok, ver = schema_keys(cfg)
+    ps = cfg.get(rk) or {}
+    if not ps:
+        out("\nBelum ada provider.")
+    else:
+        out(f"\n{D}Skema config terdeteksi: {ver}{X}")
+        for idx, (pid, pv) in enumerate(ps.items(), 1):
+            pv = pv or {}
+            opt = pv.get(ok) or {}
+            ms = list((pv.get("models") or {}).keys())
+            md = "Custom" if get_pmode(pid).get("mode") == "custom" else "Auto"
+            out(f"\n{C}[{idx}] {pid} ({pv.get('name', pid)}) [{md}]{X} | "
+                f"{opt.get('baseURL', '-')} | Key: {mask(opt.get('apiKey', ''))} | {len(ms)} model")
+            if not ms:
+                out("    (Belum ada model, silakan Sync dulu)")
+            else:
+                for i, m in enumerate(ms, 1):
+                    out(f"    {i:>2}. {m}")
+    input("\nTekan Enter untuk kembali ke menu utama...")
+
+
+def pick_p(cfg, prompt="Pilih nomor [0/back kembali]: "):
+    keys = list_p(cfg)
+    if not keys:
+        return None
+    out(" 0. Kembali (atau ketik 'back')")
+    raw = input(prompt)
+    if is_back(raw):
+        return None
+    try:
+        idx = int(raw.strip()) - 1
+        if 0 <= idx < len(keys):
+            return keys[idx]
+    except ValueError:
+        pass
+    out(f"{R}[!] Pilihan tidak valid.{X}")
+    return None
+
+
+def parse_range(raw, ids, allow_all=True):
+    """Parse '1,3,5-7' (atau 'all') menjadi daftar id. Kosong = tidak valid."""
+    raw = (raw or "").strip().lower()
+    if not raw:
+        return []
+    if allow_all and raw == "all":
+        return list(ids)
+    chosen = []
+    try:
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "-" in part:
+                a, b = [int(x) for x in part.split("-", 1)]
+                if a > b:
+                    a, b = b, a
+                for k in range(a, b + 1):
+                    if 1 <= k <= len(ids) and ids[k - 1] not in chosen:
+                        chosen.append(ids[k - 1])
+            else:
+                k = int(part)
+                if 1 <= k <= len(ids) and ids[k - 1] not in chosen:
+                    chosen.append(ids[k - 1])
+    except ValueError:
+        out(f"{R}[!] Format pilihan tidak valid.{X}")
+        return []
+    return chosen
+
+
+def select_models_ui(all_models, prev_sel=None):
+    ids = list(all_models.keys())
+    prev = set(prev_sel or [])
+    out(f"\n{C}--- Pilih Model ({len(ids)} tersedia) ---{X}")
+    for i, mid in enumerate(ids, 1):
+        mark = "*" if mid in prev else " "
+        out(f"  [{i:>3}] {mark} {mid}")
+    out("Ketik nomor dipisah koma/rentang (contoh: 1,3,5-7), 'all', atau '0/back' batal:")
+    raw = input("Pilihan model: ")
+    if is_back(raw):
+        return None
+    chosen = parse_range(raw, ids)
+    if not chosen:
+        out(f"{R}[!] Tidak ada model yang dipilih.{X}")
+        return None
+    return chosen
+
+
+# ---------------------------------------------------------------------------
+# Sinkronisasi
+# ---------------------------------------------------------------------------
 
 def sync_pid(cfg, pid, force_prompt=True):
     rk, ok, _ = schema_keys(cfg)
-    p = cfg[rk][pid]; opt = p.get(ok, {})
+    p = (cfg.get(rk) or {}).get(pid) or {}
+    opt = p.setdefault(ok, {})
     url, key = opt.get("baseURL", ""), opt.get("apiKey", "")
     if not url:
-        print(f"{Y}[!] {pid}: baseURL kosong, dilewati.{X}")
+        out(f"{Y}[!] {pid}: baseURL kosong, dilewati.{X}")
         return False
+
     pm = get_pmode(pid)
     mode = pm.get("mode", "auto")
     action = "all"
     if force_prompt and mode == "custom":
         prev = pm.get("selected", [])
-        print(f"\n{Y}[*] Provider '{pid}' memakai Custom Model Selection ({len(prev)} model terpilih).{X}")
-        print("  [1] Use last customed model (sinkronkan hanya model pilihan terakhir)")
-        print("  [2] Sync all (masukkan semua model & ubah ke Auto Sync)")
-        print("  [3] Pilih ulang custom model")
-        print("  [0] Lewati provider ini")
+        out(f"\n{Y}[*] Provider '{pid}' memakai Custom Model Selection ({len(prev)} model terpilih).{X}")
+        out("  [1] Use last customed model (sinkronkan hanya model pilihan terakhir)")
+        out("  [2] Sync all (masukkan semua model & ubah ke Auto Sync)")
+        out("  [3] Pilih ulang custom model")
+        out("  [0] Lewati provider ini")
         ch = input("Pilih [0-3]: ").strip().lower()
-        if ch in ("0", "back", "b", ""): return False
-        if ch == "1": action = "last"
-        elif ch == "2": action = "all_auto"
-        elif ch == "3": action = "pick"
+        if ch in BACK:
+            return False
+        if ch == "1":
+            action = "last"
+        elif ch == "2":
+            action = "all_auto"
+        elif ch == "3":
+            action = "pick"
         else:
-            print(f"{R}[!] Pilihan tidak valid, dilewati.{X}")
+            out(f"{R}[!] Pilihan tidak valid, dilewati.{X}")
             return False
 
     models = fetch_with_log(pid, url, key)
-    if not models: return False
+    if not models:
+        return False
 
     if action == "last":
         prev = pm.get("selected", [])
         kept = {m: models[m] for m in prev if m in models}
         if not kept:
-            print(f"{Y}[!] Tidak ada model pilihan terakhir yang tersisa di server. Pilih ulang:{X}")
+            out(f"{Y}[!] Tidak ada model pilihan terakhir yang tersisa di server. Pilih ulang:{X}")
             chosen = select_models_ui(models, prev)
-            if not chosen: return False
+            if not chosen:
+                return False
             p["models"] = {m: models[m] for m in chosen}
             set_pmode(pid, "custom", chosen)
         else:
             p["models"] = kept
             set_pmode(pid, "custom", list(kept.keys()))
-        print(f"{G}[OK] {pid}: {len(p['models'])}/{len(models)} custom model disinkronkan.{X}")
+        out(f"{G}[OK] {pid}: {len(p['models'])}/{len(models)} custom model disinkronkan.{X}")
         return True
-    elif action == "pick":
+
+    if action == "pick":
         chosen = select_models_ui(models, pm.get("selected", []))
-        if not chosen: return False
+        if not chosen:
+            return False
         p["models"] = {m: models[m] for m in chosen}
         set_pmode(pid, "custom", chosen)
-        print(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
+        out(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
         return True
+
+    p["models"] = models
+    if action == "all_auto":
+        set_pmode(pid, "auto", [])
+    out(f"{G}[OK] {pid}: {len(models)} model disinkronkan.{X}")
+    return True
+
+
+def sync_all(cfg):
+    """Sync semua provider dan ringkas hasilnya."""
+    rk, _, _ = schema_keys(cfg)
+    names = list((cfg.get(rk) or {}).keys())
+    if not names:
+        out("\nBelum ada provider.")
+        return False
+    ok_list, fail_list = [], []
+    for pid in names:
+        if sync_pid(cfg, pid):
+            ok_list.append(pid)
+        else:
+            fail_list.append(pid)
+    if ok_list:
+        save_cfg(cfg)
+        out(f"\n{G}[OK] {len(ok_list)} dari {len(names)} provider tersinkron.{X}")
     else:
-        p["models"] = models
-        if action == "all_auto": set_pmode(pid, "auto", [])
-        print(f"{G}[OK] {pid}: {len(models)} model disinkronkan.{X}")
-        return True
+        out(f"\n{Y}[!] Tidak ada provider yang berhasil disinkron.{X}")
+    if fail_list:
+        out(f"{Y}[!] Dilewati/gagal: {', '.join(fail_list)}{X}")
+    return bool(ok_list)
+
+
+# ---------------------------------------------------------------------------
+# CRUD provider
+# ---------------------------------------------------------------------------
 
 def add_p(cfg):
     rk, ok, _ = schema_keys(cfg)
+    ps = cfg.setdefault(rk, {})
     pid = name = url = key = ""
     mode_choice = "1"
     step = 0
     while step < 5:
         if step == 0:
             v = input("ID provider (contoh: 9router | 0/back menu): ").strip()
-            if not v or v.lower() in ("0", "back", "b"): return
-            if v in cfg[rk]:
-                print("ID sudah ada.")
+            if is_back(v) or not v:
+                return
+            if v in ps:
+                out(f"{R}ID '{v}' sudah ada.{X}")
                 continue
-            pid = v; step = 1
+            if not re.match(r"^[A-Za-z0-9._-]+$", v):
+                out(f"{R}[!] ID hanya boleh huruf, angka, titik, garis bawah, strip.{X}")
+                continue
+            pid = v
+            step = 1
         elif step == 1:
             v = input(f"Nama tampilan [{pid}] ('back' ulang ID): ").strip()
-            if v.lower() in ("0", "back", "b"): step = 0; continue
-            name = v or pid; step = 2
+            if is_back(v):
+                step = 0
+                continue
+            name = v or pid
+            step = 2
         elif step == 2:
             v = input("Base URL akhiri /v1 ('back' ulang Nama): ").strip().rstrip("/")
-            if v.lower() in ("0", "back", "b"): step = 1; continue
-            if not v: continue
-            url = v; step = 3
+            if is_back(v):
+                step = 1
+                continue
+            if not v:
+                continue
+            if not re.match(r"^https?://", v):
+                out(f"{R}[!] URL harus diawali http:// atau https://{X}")
+                continue
+            url = v
+            step = 3
         elif step == 3:
             v = input("API Key opsional ('back' ulang URL): ").strip()
-            if v.lower() in ("0", "back", "b"): step = 2; continue
-            key = v; step = 4
+            if is_back(v) and v:
+                step = 2
+                continue
+            key = v
+            step = 4
         elif step == 4:
-            print("\nMode sinkronisasi model:")
-            print("  [1] Auto Sync (semua model masuk otomatis)")
-            print("  [2] Custom Selection Model (pilih model tertentu saja)")
-            print("  [0] Kembali ubah API Key ('back')")
+            out("\nMode sinkronisasi model:")
+            out("  [1] Auto Sync (semua model masuk otomatis)")
+            out("  [2] Custom Selection Model (pilih model tertentu saja)")
+            out("  [0] Kembali ubah API Key ('back')")
             v = input("Pilih mode [1-2 / back]: ").strip().lower()
-            if v in ("0", "back", "b"): step = 3; continue
-            if v in ("1", "2"): mode_choice = v; step = 5
-            else: print(f"{R}[!] Pilihan tidak valid.{X}")
+            if v in BACK:
+                step = 3
+                continue
+            if v in ("1", "2"):
+                mode_choice = v
+                step = 5
+            else:
+                out(f"{R}[!] Pilihan tidak valid.{X}")
 
-    cfg[rk][pid] = {"npm": "@ai-sdk/openai-compatible", "name": name, ok: {"baseURL": url, "apiKey": key}, "models": {}}
+    ps[pid] = {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": name,
+        ok: {"baseURL": url, "apiKey": key},
+        "models": {},
+    }
     if mode_choice == "1":
         set_pmode(pid, "auto", [])
         sync_pid(cfg, pid, force_prompt=False)
@@ -294,85 +539,85 @@ def add_p(cfg):
         if models:
             chosen = select_models_ui(models)
             if chosen:
-                cfg[rk][pid]["models"] = {m: models[m] for m in chosen}
+                ps[pid]["models"] = {m: models[m] for m in chosen}
                 set_pmode(pid, "custom", chosen)
-                print(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
+                out(f"{G}[OK] {pid}: {len(chosen)}/{len(models)} custom model disimpan.{X}")
             else:
                 set_pmode(pid, "custom", [])
-                print(f"{Y}[!] Provider disimpan tanpa model. Jalankan Sync nanti untuk memilih.{X}")
+                out(f"{Y}[!] Provider disimpan tanpa model. Jalankan Sync nanti.{X}")
         else:
             set_pmode(pid, "custom", [])
     save_cfg(cfg)
+
 
 def update_p(cfg):
     rk, ok, _ = schema_keys(cfg)
     while True:
         pid = pick_p(cfg)
-        if not pid: return
-        opt = cfg[rk][pid].setdefault(ok, {})
+        if not pid:
+            return
+        opt = (cfg.get(rk) or {}).get(pid, {}).setdefault(ok, {})
         nu = nk = ""
         step = 0
         while step < 2:
             if step == 0:
-                v = input(f"Base URL baru [{opt.get('baseURL', '')}] (Enter skip / 'back' pilih ulang): ").strip().rstrip("/")
-                if v.lower() in ("0", "back", "b"): step = -1; break
-                nu = v; step = 1
+                cur = opt.get("baseURL", "")
+                v = input(f"Base URL baru [{cur}] (Enter skip / 'back' pilih ulang): ").strip().rstrip("/")
+                if is_back(v):
+                    step = -1
+                    break
+                nu = v
+                step = 1
             elif step == 1:
-                v = input(f"API Key baru [{mask(opt.get('apiKey', ''))}] (Enter skip / 'back' ulang URL): ").strip()
-                if v.lower() in ("0", "back", "b"): step = 0; continue
-                nk = v; step = 2
-        if step == -1: continue
-        if nu: opt["baseURL"] = nu
-        if nk: opt["apiKey"] = nk
+                cur = mask(opt.get("apiKey", ""))
+                v = input(f"API Key baru [{cur}] (Enter skip / 'back' ulang URL): ").strip()
+                if is_back(v):
+                    step = 0
+                    continue
+                nk = v
+                step = 2
+        if step == -1:
+            continue
+        if nu:
+            opt["baseURL"] = nu
+        if nk:
+            opt["apiKey"] = nk
         sync_pid(cfg, pid)
         save_cfg(cfg)
         return
 
+
 def del_p(cfg):
     rk, _, _ = schema_keys(cfg)
     pid = pick_p(cfg)
-    if pid and input(f"Hapus '{pid}'? (y/N): ").strip().lower() == "y":
+    if pid and input(f"Hapus '{pid}'? ketik 'y' untuk lanjut: ").strip().lower() == "y":
         del cfg[rk][pid]
         del_pmode(pid)
         save_cfg(cfg)
-        print(f"{G}[OK] '{pid}' dihapus.{X}")
+        out(f"{G}[OK] '{pid}' dihapus.{X}")
+
 
 def del_models(cfg):
     rk, _, _ = schema_keys(cfg)
     while True:
         pid = pick_p(cfg)
-        if not pid: return
-        ms = cfg[rk][pid].get("models", {})
+        if not pid:
+            return
+        ms = cfg[rk][pid].get("models") or {}
         if not ms:
-            print(f"{Y}[!] Provider '{pid}' belum memiliki model.{X}")
+            out(f"{Y}[!] Provider '{pid}' belum memiliki model.{X}")
             continue
         ids = list(ms.keys())
-        print(f"\n{C}--- Hapus Model pada '{pid}' ({len(ids)} model) ---{X}")
+        out(f"\n{C}--- Hapus Model pada '{pid}' ({len(ids)} model) ---{X}")
         for i, mid in enumerate(ids, 1):
-            print(f"  [{i:>2}] {mid}")
-        print("Ketik nomor model yang ingin dihapus (contoh: 1,3,5-7), 'all', atau '0/back' kembali:")
-        raw = input("Pilihan model: ").strip().lower()
-        if raw in ("0", "back", "b", ""): continue
-        targets = []
-        if raw == "all":
-            targets = list(ids)
-        else:
-            try:
-                for part in raw.split(","):
-                    part = part.strip()
-                    if not part: continue
-                    if "-" in part:
-                        a, b = [int(x) for x in part.split("-", 1)]
-                        for k in range(a, b + 1):
-                            if 1 <= k <= len(ids) and ids[k - 1] not in targets: targets.append(ids[k - 1])
-                    else:
-                        k = int(part)
-                        if 1 <= k <= len(ids) and ids[k - 1] not in targets: targets.append(ids[k - 1])
-            except ValueError:
-                print(f"{R}[!] Format pilihan tidak valid.{X}")
-                continue
+            out(f"  [{i:>3}] {mid}")
+        out("Ketik nomor model yang ingin dihapus (contoh: 1,3,5-7), 'all', atau '0/back':")
+        raw = input("Pilihan model: ")
+        if is_back(raw):
+            continue
+        targets = parse_range(raw, ids)
         if not targets:
-            print(f"{R}[!] Tidak ada model yang dipilih.{X}")
+            out(f"{R}[!] Tidak ada model yang dipilih.{X}")
             continue
         if input(f"Hapus {len(targets)} model dari '{pid}'? (y/N): ").strip().lower() != "y":
             continue
@@ -382,159 +627,262 @@ def del_models(cfg):
         was_auto = get_pmode(pid).get("mode", "auto") == "auto"
         set_pmode(pid, "custom", remaining)
         save_cfg(cfg)
-        print(f"{G}[OK] {len(targets)} model dihapus dari '{pid}'. Tersisa {len(remaining)} model.{X}")
+        out(f"{G}[OK] {len(targets)} model dihapus dari '{pid}'. Tersisa {len(remaining)} model.{X}")
         if was_auto:
-            print(f"{Y}[*] Mode '{pid}' diubah ke Custom agar model yang dihapus tidak langsung masuk lagi saat sync.{X}")
+            out(f"{Y}[*] Mode '{pid}' diubah ke Custom agar model yang dihapus "
+                f"tidak langsung masuk lagi saat sync.{X}")
         return
 
+
+# ---------------------------------------------------------------------------
+# AGENTS.md
+# ---------------------------------------------------------------------------
+
 def save_apath(p):
-    os.makedirs(os.path.dirname(APATHS), exist_ok=True)
-    ps = json.load(open(APATHS)) if os.path.exists(APATHS) else []
-    if p not in ps: ps.append(p)
-    json.dump(ps, open(APATHS, "w"), indent=2)
+    try:
+        with open(APATHS) as f:
+            ps = json.load(f)
+        if not isinstance(ps, list):
+            ps = []
+    except Exception:
+        ps = []
+    if p not in ps:
+        ps.append(p)
+    _atomic_write_json(APATHS, ps)
+
+
+def _saved_apaths():
+    try:
+        with open(APATHS) as f:
+            ps = json.load(f)
+        return ps if isinstance(ps, list) else []
+    except Exception:
+        return []
+
 
 def find_agents():
-    cands = [os.path.expanduser("~/.config/opencode/AGENTS.md"), os.path.abspath("AGENTS.md")]
-    if os.path.exists(APATHS): cands += json.load(open(APATHS))
+    cands = [
+        os.path.join(HOME, ".config", "opencode", "AGENTS.md"),
+        os.path.abspath("AGENTS.md"),
+    ] + _saved_apaths()
     found = []
     for p in cands:
-        ap = os.path.abspath(os.path.expanduser(p))
-        if os.path.exists(ap) and ap not in found: found.append(ap)
+        ap = os.path.abspath(os.path.expanduser(str(p)))
+        if os.path.exists(ap) and ap not in found:
+            found.append(ap)
     return found
 
+
 def pick_new_agents():
-    g = os.path.expanduser("~/.config/opencode/AGENTS.md")
+    g = os.path.join(HOME, ".config", "opencode", "AGENTS.md")
     l = os.path.abspath("AGENTS.md")
-    print(f"\nPilih lokasi AGENTS.md:\n  [1] Default Global  : {g}\n  [2] Folder saat ini : {l}\n  [3] Custom path\n  [0] Kembali (atau ketik 'back')")
+    out(f"\nPilih lokasi AGENTS.md:\n"
+        f"  [1] Default Global  : {g}\n"
+        f"  [2] Folder saat ini : {l}\n"
+        f"  [3] Custom path\n"
+        f"  [0] Kembali (atau ketik 'back')")
     c = input("Pilih [0-3]: ").strip().lower()
-    if c in ("0", "back", "b", ""): return None
-    if c == "1": return g
-    if c == "2": return l
+    if c in BACK:
+        return None
+    if c == "1":
+        return g
+    if c == "2":
+        return l
     if c == "3":
         raw = input("Masukkan path folder atau file (atau 'back'): ").strip()
-        if not raw or raw.lower() in ("0", "back", "b"): return None
+        if is_back(raw):
+            return None
         cp = os.path.abspath(os.path.expanduser(raw))
         return cp if cp.lower().endswith(".md") else os.path.join(cp, "AGENTS.md")
-    print(f"{R}[!] Pilihan tidak valid.{X}")
+    out(f"{R}[!] Pilihan tidak valid.{X}")
     return None
+
 
 def agents_init():
     path = pick_new_agents()
-    if not path: return
+    if not path:
+        return
     if os.path.exists(path) and input(f"{path} sudah ada. Timpa? (y/N): ").strip().lower() != "y":
         return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write("# AGENTS.md\n\n## Aturan Umum\n- Jawab ringkas, jelas, dan langsung ke inti.\n- Jelaskan rencana sebelum mengubah banyak file.\n- Jangan ubah kredensial atau hapus data penting tanpa konfirmasi.\n")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(AGENTS_TEMPLATE)
+    except OSError as e:
+        out(f"{R}[ERR] Gagal menulis {path}: {e}{X}")
+        return
     save_apath(path)
-    print(f"{G}[OK] AGENTS.md dipasang di: {path}{X}")
+    out(f"{G}[OK] AGENTS.md dipasang di: {path}{X}")
+
 
 def install_nano():
-    pre = "" if ("com.termux" in os.environ.get("PREFIX", "") or os.geteuid() == 0 or not shutil.which("sudo")) else "sudo "
-    if "com.termux" in os.environ.get("PREFIX", "") and shutil.which("pkg"): cmd = "pkg install -y nano"
-    elif sys.platform == "darwin" and shutil.which("brew"): cmd = "brew install nano"
-    elif shutil.which("apt-get"): cmd = f"{pre}apt-get update && {pre}apt-get install -y nano"
-    elif shutil.which("pacman"): cmd = f"{pre}pacman -Sy --noconfirm nano"
-    elif shutil.which("dnf"): cmd = f"{pre}dnf install -y nano"
-    elif shutil.which("apk"): cmd = f"{pre}apk add --no-cache nano"
-    else: return False
+    termux = "com.termux" in os.environ.get("PREFIX", "")
+    pre = "" if (termux or os.geteuid() == 0 or not shutil.which("sudo")) else "sudo "
+    if termux and shutil.which("pkg"):
+        cmd = "pkg install -y nano"
+    elif sys.platform == "darwin" and shutil.which("brew"):
+        cmd = "brew install nano"
+    elif shutil.which("apt-get"):
+        cmd = f"{pre}apt-get update && {pre}apt-get install -y nano"
+    elif shutil.which("pacman"):
+        cmd = f"{pre}pacman -Sy --noconfirm nano"
+    elif shutil.which("dnf"):
+        cmd = f"{pre}dnf install -y nano"
+    elif shutil.which("apk"):
+        cmd = f"{pre}apk add --no-cache nano"
+    else:
+        return False
     return subprocess.call(cmd, shell=True) == 0
+
+
+def pick_editor():
+    for e in (os.environ.get("EDITOR"), os.environ.get("VISUAL"), "nano", "vim", "vi"):
+        if e and shutil.which(e):
+            return e
+    return None
+
 
 def agents_edit():
     found = find_agents()
     if not found:
-        print(f"\n{R}jalankan menu Pasang AGENTS.md terlebih dahulu!!!{X}")
-        for s in range(5, 0, -1):
-            print(f"\rKembali ke menu utama dalam {s} detik... ", end="", flush=True)
-            time.sleep(1)
-        print()
+        out(f"\n{R}Jalankan menu Pasang AGENTS.md terlebih dahulu!!!{X}")
         return
     if len(found) == 1:
         path = found[0]
     else:
-        print("\nAGENTS.md ditemukan di:")
-        for i, fpath in enumerate(found, 1): print(f"  [{i}] {fpath}")
-        print("  [0] Kembali (atau ketik 'back')")
-        raw = input("Pilih nomor [0/back kembali]: ").strip().lower()
-        if raw in ("0", "back", "b", ""): return
+        out("\nAGENTS.md ditemukan di:")
+        for i, fpath in enumerate(found, 1):
+            out(f"  [{i}] {fpath}")
+        out("  [0] Kembali (atau ketik 'back')")
+        raw = input("Pilih nomor [0/back kembali]: ")
+        if is_back(raw):
+            return
         try:
-            idx = int(raw) - 1
-            if not (0 <= idx < len(found)): raise ValueError
+            idx = int(raw.strip()) - 1
+            if not (0 <= idx < len(found)):
+                raise ValueError
             path = found[idx]
-        except Exception:
-            print(f"{R}[!] Pilihan tidak valid.{X}")
+        except ValueError:
+            out(f"{R}[!] Pilihan tidak valid.{X}")
             return
-    if not shutil.which("nano"):
-        print(f"{Y}[*] nano belum terpasang, menginstal nano...{X}")
-        if not install_nano():
-            print(f"{R}[ERR] Gagal menginstal nano. Edit manual: {path}{X}")
+    ed = pick_editor()
+    if not ed:
+        out(f"{Y}[*] Editor belum ada, mencoba memasang nano...{X}")
+        if install_nano() and shutil.which("nano"):
+            ed = "nano"
+        else:
+            out(f"{R}[ERR] Gagal memasang editor. Edit manual: {path}{X}")
             return
-    subprocess.call(["nano", path])
+    subprocess.call([ed, path])
 
-def box(title, items):
-    w = 48
-    print(f"{B}╔{'═'*w}╗{X}")
-    print(f"{B}║{X} {C}{title.ljust(w-2)}{X} {B}║{X}")
-    print(f"{B}╠{'═'*w}╣{X}")
+
+# ---------------------------------------------------------------------------
+# Banner & main loop
+# ---------------------------------------------------------------------------
+
+def box(title, items, width=48):
+    out(f"{B}╔{'═' * width}╗{X}")
+    out(f"{B}║{X} {C}{title.ljust(width - 2)}{X} {B}║{X}")
+    out(f"{B}╠{'═' * width}╣{X}")
     for it in items:
-        vis = len(re.sub(r"\033\[[0-9;]*m", "", it))
-        print(f"{B}║{X} {W}{it}{' ' * max(0, w - 2 - vis)}{X} {B}║{X}")
-    print(f"{B}╚{'═'*w}╝{X}")
+        vis = len(_strip_ansi(it))
+        out(f"{B}║{X} {W}{it}{' ' * max(0, width - 2 - vis)}{X} {B}║{X}")
+    out(f"{B}╚{'═' * width}╝{X}")
+
+
+def banner(cfg):
+    rk, _, ver = schema_keys(cfg)
+    t = get_timeout()
+    ps = cfg.get(rk) or {}
+    n_prov = len(ps)
+    n_mod = sum(len((v or {}).get("models") or {}) for v in ps.values())
+    sub = "OpenCode Tools — Unofficial Helper CLI".center(50)
+    sep = "─" * 50
+    out()
+    out(f"{W} ▄▀▀▀▄ █▀▀▀▄ █▀▀▀▀ █▄  █ ▄▀▀▀▀ ▄▀▀▀▄ █▀▀▀▄ █▀▀▀▀{X}")
+    out(f"{W} █   █ █▄▄▄▀ █▀▀▀  █ ▀▄█ █     █   █ █   █ █▀▀▀ {X}")
+    out(f"{W} ▀▄▄▄▀ █     █▄▄▄▄ █   █ ▀▄▄▄▄ ▀▄▄▄▀ █▄▄▄▀ █▄▄▄▄{X}")
+    out()
+    out(f"{W} ▀▀▀▀▀ ▄▀▀▀▄ ▄▀▀▀▄ █     ▄▀▀▀▀{X}")
+    out(f"{W}   █   █   █ █   █ █     ▀▀▀▄▄{X}")
+    out(f"{W}   █   ▀▄▄▄▀ ▀▄▄▄▀ █▄▄▄▄ ▄▄▄▄▀       by NETMEDIA {X}")
+    out(f"{B}{sep}{X}")
+    out(f"{W}{sub}{X}")
+    out(f"{B}{sep}{X}")
+    out(f" {C}Host   :{X} {socket.gethostname()} (v{VERSION})")
+    out(f" {C}Skema  :{X} OpenCode {ver}")
+    out(f" {C}Config :{X} {CFG}")
+    out(f" {C}Status : {X}{n_prov} Provider | {n_mod} Model")
+    out(f" {C}GitHub :{X} https://github.com/mrhan55")
+    out(f"{B}{sep}{X}")
+    box("CPS (Custom Provider Setting)", [
+        f"[A] Atur Timeout Sync (Aktif: {Y}{t}s{W})",
+        "[1] Sync Semua Provider",
+        "[2] Sync Satu Provider",
+        "[3] Tambah API / Provider Baru",
+        "[4] Update URL / API Key (auto-sync)",
+        "[5] Hapus API / Provider",
+        "[6] Hapus Model",
+        "[7] Lihat Daftar Provider & Model",
+    ])
+    box("AGENTS Setting", [
+        "[8] Pasang AGENTS.md (Pengguna Baru)",
+        "[9] Edit AGENTS.md (Auto-Cek/Install Nano)",
+        "[0] Keluar",
+    ])
+
 
 def main():
+    if not os.path.exists(CFG):
+        out(f"{Y}[!] Config belum ada: {CFG}{X}")
+        out(f"{D}    Provider pertama dibuat lewat menu [3].{X}")
     while True:
-        cfg = load_cfg()
-        rk, _, ver = schema_keys(cfg)
-        t = get_timeout()
-        n_prov = len(cfg[rk])
-        n_mod = sum(len(v.get("models", {})) for v in cfg[rk].values())
-        sub = "OpenCode Tools — Unofficial Helper CLI".center(50)
-        sep = "─" * 50
-        print()
-        print(f"{W} ▄▀▀▀▄ █▀▀▀▄ █▀▀▀▀ █▄  █ ▄▀▀▀▀ ▄▀▀▀▄ █▀▀▀▄ █▀▀▀▀{X}")
-        print(f"{W} █   █ █▄▄▄▀ █▀▀▀  █ ▀▄█ █     █   █ █   █ █▀▀▀ {X}")
-        print(f"{W} ▀▄▄▄▀ █     █▄▄▄▄ █   █ ▀▄▄▄▄ ▀▄▄▄▀ █▄▄▄▀ █▄▄▄▄{X}")
-        print()
-        print(f"{W} ▀▀▀▀▀ ▄▀▀▀▄ ▄▀▀▀▄ █     ▄▀▀▀▀{X}")
-        print(f"{W}   █   █   █ █   █ █     ▀▀▀▄▄{X}")
-        print(f"{W}   █   ▀▄▄▄▀ ▀▄▄▄▀ █▄▄▄▄ ▄▄▄▄▀       by NETMEDIA {X}")
-        print(f"{B}{sep}{X}")
-        print(f"{W}{sub}{X}")
-        print(f"{B}{sep}{X}")
-        print(f" {C}Host   :{X} {socket.gethostname()} (v0.1.2)")
-        print(f" {C}Status : {X}{n_prov} Provider | {n_mod} Model")
-        print(f" {C}GitHub :{X} https://github.com/mrhan55")
-        print(f"{B}{sep}{X}")
-        box("CPS (Custom Provider Setting)", [
-            f"[A] Atur Timeout Sync (Aktif: {Y}{t}s{W})",
-            "[1] Sync Semua Provider",
-            "[2] Sync Satu Provider",
-            "[3] Tambah API / Provider Baru",
-            "[4] Update URL / API Key (auto-sync)",
-            "[5] Hapus API / Provider",
-            "[6] Hapus Model",
-            "[7] Lihat Daftar Provider & Model",
-        ])
-        box("AGENTS Setting", [
-            "[8] Pasang AGENTS.md (Pengguna Baru)",
-            "[9] Edit AGENTS.md (Auto-Cek/Install Nano)",
-            "[0] Keluar",
-        ])
+        try:
+            cfg = load_cfg()
+        except (ValueError, json.JSONDecodeError) as e:
+            out(f"{R}[ERR] Config tidak bisa dibaca: {e}{X}")
+            out(f"{D}    Periksa atau pulihkan dari {CFG}.bak{X}")
+            return 1
+        banner(cfg)
         c = input(f"{Y}Pilih menu [A, 0-9]: {X}").strip().lower()
-        if c == "a": set_timeout()
-        elif c == "1":
-            if any([sync_pid(cfg, p) for p in list(cfg[rk])]): save_cfg(cfg)
-        elif c == "2":
-            p = pick_p(cfg)
-            if p and sync_pid(cfg, p): save_cfg(cfg)
-        elif c == "3": add_p(cfg)
-        elif c == "4": update_p(cfg)
-        elif c == "5": del_p(cfg)
-        elif c == "6": del_models(cfg)
-        elif c == "7": detail_p(cfg)
-        elif c == "8": agents_init()
-        elif c == "9": agents_edit()
-        elif c == "0": break
+        try:
+            if c == "a":
+                set_timeout()
+            elif c == "1":
+                sync_all(cfg)
+            elif c == "2":
+                p = pick_p(cfg)
+                if p and sync_pid(cfg, p):
+                    save_cfg(cfg)
+            elif c == "3":
+                add_p(cfg)
+            elif c == "4":
+                update_p(cfg)
+            elif c == "5":
+                del_p(cfg)
+            elif c == "6":
+                del_models(cfg)
+            elif c == "7":
+                detail_p(cfg)
+            elif c == "8":
+                agents_init()
+            elif c == "9":
+                agents_edit()
+            elif c == "0":
+                return 0
+            else:
+                out(f"{R}[!] Menu tidak dikenal: {c}{X}")
+        except KeyboardInterrupt:
+            out(f"\n{D}(dibatalkan){X}")
+        except Exception as e:
+            out(f"{R}[ERR] {type(e).__name__}: {e}{X}")
+
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        out(__doc__)
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] in ("-V", "--version"):
+        out(f"opencode-tools {VERSION}")
+        sys.exit(0)
+    sys.exit(main() or 0)
