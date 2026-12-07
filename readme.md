@@ -76,7 +76,7 @@ Setelah selesai, jalankan tool dengan perintah:
 opencode-tools
 ```
 
-## Fitur Utama (v1.0.2)
+## Fitur Utama (v1.0.3)
 
 ### CPS (Custom Provider Setting)
 

@@ -330,5 +330,30 @@ class TestScreenControl(unittest.TestCase):
             builtins.input = orig
 
 
+    def test_restart_self_uses_execv(self):
+        """restart_self harus memanggil os.execv dengan interpreter + path tool."""
+        mod = self._load()
+        calls = []
+        orig = mod.os.execv
+        mod.os.execv = lambda exe, argv: calls.append((exe, argv))
+        try:
+            mod.restart_self("/usr/local/bin/opencode-tools")
+        finally:
+            mod.os.execv = orig
+        self.assertEqual(len(calls), 1)
+        exe, argv = calls[0]
+        self.assertEqual(exe, sys.executable)
+        self.assertEqual(argv[1], "/usr/local/bin/opencode-tools")
+
+    def test_restart_self_handles_failure(self):
+        mod = self._load()
+        orig = mod.os.execv
+        mod.os.execv = lambda *a: (_ for _ in ()).throw(OSError("boom"))
+        try:
+            self.assertFalse(mod.restart_self("/tmp/x"))
+        finally:
+            mod.os.execv = orig
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

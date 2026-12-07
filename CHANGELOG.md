@@ -4,6 +4,22 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.3] - 2026-12-07
+
+### Diperbaiki
+
+- **Setelah update, tool tetap memakai versi lama di memori.** Proses yang
+  berjalan masih memakai kode lama sehingga banner menampilkan versi usang dan
+  fitur baru belum aktif, meskipun file di disk sudah diganti.
+- Sekarang muncul jeda `Tekan Enter untuk memuat ulang` (konsisten dengan menu
+  [1], [2], [7]), lalu proses **menjalankan ulang dirinya** lewat `os.execv`
+  agar versi baru langsung terpakai.
+- Bila `execv` gagal, ditampilkan pesan dan perintah manual — tidak crash.
+
+### Catatan
+
+- 2 test baru untuk `restart_self`. Total 34 test.
+
 ## [1.0.2] - 2026-12-07
 
 ### Ditambahkan
