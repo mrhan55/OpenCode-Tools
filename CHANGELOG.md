@@ -4,6 +4,22 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.0.2] - 2026-12-07
+
+### Ditambahkan
+
+- **Auto-clear layar.** Menu utama dibersihkan sebelum digambar ulang sehingga
+  output tidak menumpuk. Nonaktif bila `OPENCODE_TOOLS_NO_CLEAR=1` atau
+  `NO_COLOR=1`, dan otomatis mati saat output dialihkan ke pipe/file.
+- **Menu [1] dan [2] berhenti sejenak** setelah selesai (`Tekan Enter ...`) agar
+  log hasil sync sempat dibaca, konsisten dengan menu [7].
+- Pesan error dan menu tidak dikenal juga berhenti sejenak.
+
+### Catatan
+
+- Tiga test baru untuk `clear_screen` dan `pause`. Total 32 test.
+- Format `opencode.json` dan lokasi file tidak berubah.
+
 ## [1.0.1] - 2026-12-07
 
 ### Ditambahkan

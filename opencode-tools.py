@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".config", "opencode", "opencode.json")
@@ -998,6 +998,31 @@ def self_update():
     return True
 
 
+def clear_screen():
+    """Bersihkan layar agar menu utama tidak menumpuk dengan output sebelumnya.
+
+    Nonaktif bila NO_COLOR / OPENCODE_TOOLS_NO_CLEAR diset, atau saat output
+    dialihkan ke pipe/file (bukan terminal interaktif).
+    """
+    if os.environ.get("OPENCODE_TOOLS_NO_CLEAR") or os.environ.get("NO_COLOR"):
+        return
+    if not sys.stdout.isatty():
+        return
+    try:
+        sys.stdout.write("\033[H\033[2J\033[3J")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+def pause(prompt="\nTekan Enter untuk kembali ke menu utama..."):
+    """Tahan layar supaya pengguna sempat membaca hasil (log sync, daftar, dsb)."""
+    try:
+        input(prompt)
+    except (EOFError, KeyboardInterrupt):
+        out()
+
+
 def main():
     if not os.path.exists(CFG):
         out(f"{Y}[!] Config belum ada: {CFG}{X}")
@@ -1009,6 +1034,7 @@ def main():
             out(f"{R}[ERR] Config tidak bisa dibaca: {e}{X}")
             out(f"{D}    Periksa atau pulihkan dari {CFG}.bak{X}")
             return 1
+        clear_screen()
         banner(cfg)
         c = input(f"{Y}Pilih menu [A, 0-9, U]: {X}").strip().lower()
         try:
@@ -1018,10 +1044,13 @@ def main():
                 update_menu()
             elif c == "1":
                 sync_all(cfg)
+                pause()  # biar log hasil sync sempat dibaca
             elif c == "2":
                 p = pick_p(cfg)
                 if p and sync_pid(cfg, p):
                     save_cfg(cfg)
+                if p:
+                    pause()  # tampilkan hasil sync satu provider
             elif c == "3":
                 add_p(cfg)
             elif c == "4":
@@ -1040,6 +1069,7 @@ def main():
                 return 0
             else:
                 out(f"{R}[!] Menu tidak dikenal: {c}{X}")
+                pause()
         except KeyboardInterrupt:
             out(f"\n{D}(dibatalkan){X}")
         except Exception as e:
