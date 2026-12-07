@@ -54,7 +54,7 @@ jobs:
       - name: Version check
         run: |
           python opencode-tools.py --version
-          grep -q 'VERSION = "1.0.0"' opencode-tools.py
+          grep -q 'VERSION = "1.0.1"' opencode-tools.py
 
   smoke:
     name: Smoke test (mode non-interaktif)

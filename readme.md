@@ -42,7 +42,7 @@ Setelah selesai, jalankan tool dengan perintah:
 opencode-tools
 ```
 
-## Fitur Utama (v1.0.0)
+## Fitur Utama (v1.0.1)
 
 ### CPS (Custom Provider Setting)
 
@@ -55,6 +55,12 @@ opencode-tools
 * **\[6\] Hapus Model:** Menghapus model tertentu dari provider yang dipilih (otomatis beralih ke mode `Custom` agar model yang dihapus tidak langsung masuk lagi saat sync).
 * **\[7\] Lihat Daftar Provider & Model:** Menampilkan seluruh provider, mode (`Auto`/`Custom`), URL, API key (dimaskir), dan daftar modelnya sekaligus.
 * **Error Log:** Mencatat kegagalan sinkronisasi ke `~/.config/opencode/opencode-tools.log`.
+
+### Update Mandiri
+
+- **[U] Cek & pasang update:** memeriksa versi terbaru di repo. Bila ada, ditampilkan pilihan **Update sekarang** atau **Nanti saja**.
+- **Notifikasi otomatis:** banner menampilkan `Update : versi X.Y.Z tersedia!` begitu versi baru terdeteksi — tidak perlu membuka GitHub.
+- **CLI:** `opencode-tools --check-update` untuk cek saja (exit code `1` bila ada update) dan `opencode-tools --update` untuk memasang langsung.
 
 ### AGENTS Setting
 
