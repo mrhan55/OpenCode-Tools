@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 HOME = os.path.expanduser("~")
 CFG = os.path.join(HOME, ".config", "opencode", "opencode.json")
@@ -924,11 +924,13 @@ def update_menu():
 
     if latest is None:
         out(f"{R}[ERR] Tidak bisa cek versi. Periksa koneksi internet.{X}")
+        pause()
         return
 
     cur, new = _parse_version(VERSION), _parse_version(latest)
     if not (cur and new and new > cur):
         out(f"{G}[OK] Kamu sudah memakai versi terbaru (v{VERSION}).{X}")
+        pause()
         return
 
     out(f"Versi tersedia  : {Y}v{latest}{X}")
@@ -938,10 +940,13 @@ def update_menu():
     raw = input("Pilih [1-2 / 0 kembali]: ").strip().lower()
     if raw in BACK or raw == "2":
         out(f"{D}Update ditunda. Kamu akan diingatkan lagi lain waktu.{X}")
+        pause()
         return
     if raw != "1":
         out(f"{R}[!] Pilihan tidak valid, update dibatalkan.{X}")
+        pause()
         return
+    # self_update() menangani jeda Enter + restart ke versi baru sendiri.
     self_update()
 
 
@@ -1054,7 +1059,12 @@ def main():
             return 1
         clear_screen()
         banner(cfg)
-        c = input(f"{Y}Pilih menu [A, 0-9, U]: {X}").strip().lower()
+        try:
+            c = input(f"{Y}Pilih menu [A, 0-9, U]: {X}").strip().lower()
+        except EOFError:
+            # stdin habis (mis. pipa/terminal ditutup) — keluar dengan rapi.
+            out()
+            return 0
         try:
             if c == "a":
                 set_timeout()
