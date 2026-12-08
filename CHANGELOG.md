@@ -4,6 +4,46 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/) dan
 [Semantic Versioning](https://semver.org/lang/id/).
 
+## [1.1.0] - 2026-12-08
+
+### Ditambahkan
+
+- **Dukungan Windows native** lewat `install.ps1` (PowerShell 5.1+/7, tanpa WSL,
+  tanpa sudo): deteksi arsitektur x64/arm64, cari Python 3 (`python`, `py -3`,
+  folder instalasi per-user) atau pasang otomatis via `winget`, unduh tool ke
+  `%LOCALAPPDATA%\OpenCodeTools`, buat launcher `.cmd`, daftarkan ke PATH user,
+  dan backup `opencode.json` sebelum pemakaian pertama.
+- `opencode-tools.py` jadi lintas platform: folder config mengikuti
+  `%USERPROFILE%\.config\opencode` di Windows (atau `%XDG_CONFIG_HOME%`), deteksi
+  dukungan VT console dengan fallback tanpa warna, UTF-8 eksplisit pada semua
+  baca/tulis, retry `os.replace` bila file terkunci antivirus/editor, dan
+  `shell=True` khusus `opencode.cmd`.
+- Menu `[9]` di Windows membuka `notepad.exe` (tanpa perlu memasang nano).
+- README: bagian instalasi Windows, tabel perbedaan path Linux vs Windows,
+  langkah uninstall, dan daftar variabel environment.
+- CI: job `windows-installer` — parse `install.ps1` dengan PowerShell 7 dan
+  menjaga aturan launcher/PATH.
+
+### Diperbaiki
+
+- **Installer Windows bisa menghasilkan PATH user yang rusak.** Entri PATH
+  dikumpulkan lewat pipeline tanpa `@()`; bila PATH hanya berisi satu entri,
+  hasilnya string tunggal sehingga `$parts + $Dest` menggabung dua folder tanpa
+  pemisah `;` (dua path menempel jadi satu).
+- **Launcher `.cmd` rusak bila path Python mengandung karakter non-ASCII.**
+  Launcher ditulis dengan encoding ASCII, jadi `C:\Users\José\...` menjadi
+  `C:\Users\Jos?\...` dan perintah tidak bisa dijalankan. Sekarang launcher
+  ditulis memakai code page OEM sistem, diverifikasi dengan uji round-trip, dan
+  installer memilih pemanggil pendek (`py -3` / `python`) yang selalu ASCII bila
+  path absolut tidak bisa direpresentasikan. Bila tidak ada yang aman,
+  instalasi berhenti dengan pesan jelas daripada menulis launcher rusak.
+
+### Catatan
+
+- 2 test baru (penjaga statis `install.ps1`). Total 36 test.
+- Dukungan Windows sudah diuji sintaksnya di CI, tetapi instalasi penuh pada
+  mesin Windows nyata belum diverifikasi oleh proyek ini.
+
 ## [1.0.4] - 2026-12-07
 
 ### Diperbaiki

@@ -54,7 +54,7 @@ jobs:
       - name: Version check
         run: |
           python opencode-tools.py --version
-          grep -q 'VERSION = "1.0.4"' opencode-tools.py
+          grep -q 'VERSION = "1.1.0"' opencode-tools.py
 
   smoke:
     name: Smoke test (mode non-interaktif)
@@ -73,3 +73,29 @@ jobs:
 
       - name: Bash syntax check installer
         run: bash -n install.sh
+
+  windows-installer:
+    name: Syntax check installer Windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse install.ps1 (PowerShell 7)
+        shell: pwsh
+        run: |
+          $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'install.ps1'), [ref]$null, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.Message }
+            exit 1
+          }
+          Write-Host 'install.ps1: syntax OK'
+
+      - name: Cek aturan launcher & PATH
+        shell: pwsh
+        run: |
+          $src = Get-Content ./install.ps1 -Raw
+          if ($src -notmatch '@\(\$UserPath -split') { throw 'PATH user harus dibungkus @()' }
+          if ($src -match 'Text\.Encoding\]::ASCII') { throw 'launcher tidak boleh ditulis ASCII' }
+          if ($src -notmatch 'Get-OemEncoding') { throw 'encoding launcher harus lewat Get-OemEncoding' }
+          Write-Host 'aturan installer: OK'

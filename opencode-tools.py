@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.4"
+VERSION = "1.1.0"
 
 IS_WIN = (os.name == "nt")
 

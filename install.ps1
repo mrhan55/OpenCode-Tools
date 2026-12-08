@@ -165,11 +165,46 @@ Move-Item -Force $Tmp $Target
 Write-Step "[4/4] Membuat launcher & mendaftarkan ke PATH..."
 
 $Launcher = Join-Path $Dest 'opencode-tools.cmd'
-$PyLine = if ($Py.Prefix.Count -gt 0) {
-    '"{0}" {1} "%~dp0opencode-tools.py" %*' -f $Py.Exe, ($Py.Prefix -join ' ')
-} else {
-    '"{0}" "%~dp0opencode-tools.py" %*' -f $Py.Exe
+
+# cmd.exe membaca berkas .cmd memakai code page OEM, bukan UTF-8. Path Python
+# yang mengandung karakter di luar code page itu (mis. profil bernama aksen
+# atau aksara non-Latin) akan rusak bila ditulis apa adanya. Karena itu:
+#   1) utamakan pemanggil pendek (`py -3` / `python`) yang selalu ASCII;
+#   2) tulis launcher memakai code page OEM sistem;
+#   3) verifikasi hasilnya bisa dibaca balik persis sebelum dipakai.
+function Get-OemEncoding {
+    $cp = 0
+    try { $cp = [int](Get-Culture).TextInfo.OEMCodePage } catch { $cp = 0 }
+    if ($cp -le 0) { $cp = 437 }
+    try { return [Text.Encoding]::GetEncoding($cp) }
+    catch { return [Text.Encoding]::GetEncoding(437) }
 }
+
+$invokers = New-Object System.Collections.ArrayList
+$pyLaunch = Get-Command 'py' -ErrorAction SilentlyContinue
+if ($pyLaunch) {
+    [void]$invokers.Add(('"{0}" -3 "%~dp0opencode-tools.py" %*' -f $pyLaunch.Source))
+}
+if (Get-Command 'python' -ErrorAction SilentlyContinue) {
+    [void]$invokers.Add('python "%~dp0opencode-tools.py" %*')
+}
+if ($Py.Prefix.Count -gt 0) {
+    [void]$invokers.Add(('"{0}" {1} "%~dp0opencode-tools.py" %*' -f $Py.Exe, ($Py.Prefix -join ' ')))
+} else {
+    [void]$invokers.Add(('"{0}" "%~dp0opencode-tools.py" %*' -f $Py.Exe))
+}
+
+$oem = Get-OemEncoding
+$PyLine = $null
+foreach ($cand in $invokers) {
+    if ($oem.GetString($oem.GetBytes($cand)) -eq $cand) { $PyLine = $cand; break }
+}
+if (-not $PyLine) {
+    Fail ("Tidak ada pemanggil Python yang bisa ditulis utuh ke launcher .cmd " +
+          "pada code page $($oem.CodePage). Tambahkan Python ke PATH, lalu " +
+          "jalankan installer ini lagi.")
+}
+
 $CmdBody = @"
 @echo off
 setlocal
@@ -178,7 +213,8 @@ $PyLine
 exit /b %ERRORLEVEL%
 "@
 # .cmd butuh CRLF agar cmd.exe tidak salah parse
-[IO.File]::WriteAllText($Launcher, ($CmdBody -replace "(?<!\r)\n", "`r`n"), [Text.Encoding]::ASCII)
+$CmdBody = $CmdBody -replace "(?<!\r)\n", "`r`n"
+[IO.File]::WriteAllBytes($Launcher, $oem.GetBytes($CmdBody))
 
 # Verifikasi benar-benar bisa dijalankan
 $verOut = & $Launcher --version 2>&1
@@ -195,7 +231,10 @@ if ($LASTEXITCODE -ne 0 -or -not ($verOut -match 'opencode-tools')) {
 try {
     $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (-not $UserPath) { $UserPath = '' }
-    $parts = $UserPath -split ';' | Where-Object { $_ -ne '' }
+    # Catatan: bungkus dengan @() supaya hasil pipeline SELALU array. Tanpa itu,
+    # PATH yang hanya punya satu entri menghasilkan string tunggal dan
+    # penambahan di bawahnya menggabung tanpa ';' (dua folder jadi satu path).
+    $parts = @($UserPath -split ';' | Where-Object { $_ -ne '' })
     if ($parts -notcontains $Dest) {
         $newPath = (($parts + $Dest) -join ';')
         [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')

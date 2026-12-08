@@ -172,6 +172,14 @@ Ini yang **berbeda**, dan sudah disesuaikan otomatis oleh `opencode-tools.py`:
 * **`opencode.cmd`** — deteksi skema V1/V2 memakai `shell=True` karena
   `.cmd`/`.bat` tidak bisa dieksekusi langsung oleh `subprocess`.
 * **Launcher `.cmd`** — ditulis dengan CRLF; `cmd.exe` tidak menerima LF saja.
+* **PATH user** — entri PATH dikumpulkan sebagai array sebelum ditambah, supaya
+  PATH yang hanya berisi satu entri tidak tergabung tanpa pemisah `;`
+  (dua folder berbeda akan menempel jadi satu path rusak).
+* **Code page launcher** — `.cmd` ditulis memakai code page OEM sistem, bukan
+  UTF-8, lalu diverifikasi bisa dibaca balik persis. Bila path Python memuat
+  karakter di luar code page itu (mis. profil bernama aksen), installer memilih
+  pemanggil pendek `py -3` / `python` yang selalu ASCII; kalau tidak ada yang
+  aman, instalasi berhenti dengan pesan jelas alih-alih menulis launcher rusak.
 * **Alias Python palsu** — alias `python.exe` di `WindowsApps` (yang hanya
   membuka Microsoft Store) diabaikan saat deteksi.
 
@@ -205,7 +213,7 @@ Copy-Item "$env:USERPROFILE\.config\opencode\opencode.json.pre-opencode-tools" `
           "$env:USERPROFILE\.config\opencode\opencode.json"
 ```
 
-## Fitur Utama (v1.0.4)
+## Fitur Utama (v1.1.0)
 
 ### CPS (Custom Provider Setting)
 
@@ -403,7 +411,7 @@ Windows native (`%USERPROFILE%` = `C:\Users\<nama kamu>`):
 python3 tests/test_opencode_tools.py
 ```
 
-Test mencakup deteksi skema V1/V2, round-trip config, penulisan atomik dan backup, parsing rentang model, masking key, mode provider, serta operasi `AGENTS.md`. CI menjalankan suite ini di Ubuntu + macOS untuk Python 3.9–3.13.
+Test mencakup deteksi skema V1/V2, round-trip config, penulisan atomik dan backup, parsing rentang model, masking key, mode provider, operasi `AGENTS.md`, serta penjaga statis untuk `install.ps1`. CI menjalankan suite ini di Ubuntu + macOS untuk Python 3.9–3.13, plus job `windows-installer` yang mem-parse `install.ps1` dengan PowerShell 7.
 
 ## Lisensi
 

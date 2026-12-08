@@ -355,5 +355,25 @@ class TestScreenControl(unittest.TestCase):
             mod.os.execv = orig
 
 
+class TestWindowsInstallerGuards(unittest.TestCase):
+    """Penjaga statis install.ps1 — jalan tanpa PowerShell."""
+
+    PS1 = os.path.join(ROOT, "install.ps1")
+
+    def _src(self):
+        with open(self.PS1, encoding="utf-8") as f:
+            return f.read()
+
+    def test_user_path_parts_forced_to_array(self):
+        """PATH user harus dikumpulkan sebagai array, bukan string tunggal."""
+        self.assertIn("@($UserPath -split", self._src())
+
+    def test_launcher_uses_oem_encoding_not_ascii(self):
+        """Launcher .cmd tidak boleh ditulis ASCII (path non-ASCII jadi '?')."""
+        src = self._src()
+        self.assertNotIn("Text.Encoding]::ASCII", src)
+        self.assertIn("Get-OemEncoding", src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
