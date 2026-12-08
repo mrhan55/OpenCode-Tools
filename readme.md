@@ -17,10 +17,18 @@ Tidak perlu buka GitHub. Tool memeriksa versi baru sendiri.
 | **Pengguna lama (v1.0.0+)** | Buka tool → pilih menu **`[U]`** → klik **Update sekarang** |
 | **Masih di v0.1.2 atau lebih lama** | Jalankan installer **sekali** (versi lama belum punya menu `[U]`), setelah itu bisa lewat menu |
 
-Installer selalu mengambil file terbaru dari branch `main`:
+Installer selalu mengambil file terbaru dari branch `main`.
+**Perintahnya berbeda per platform** — Linux/macOS/WSL/Termux pakai `curl | bash`,
+Windows native pakai `irm | iex`:
 
 ```bash
+# Linux / macOS / WSL / Termux
 curl -4fsSL https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.sh | bash
+```
+
+```powershell
+# Windows native (PowerShell) — TANPA WSL, TANPA sudo
+irm https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.ps1 | iex
 ```
 
 Saat ada versi baru, banner otomatis memberi tahu:
@@ -44,7 +52,7 @@ Rincian lengkap: [Update & Versi](#update--versi).
 
 Cukup gunakan **satu perintah instalasi yang sama**—installer akan mendeteksi sistem Anda secara otomatis:
 
-* **Sistem Operasi:** Linux (Proxmox LXC, Debian, Ubuntu, Arch, Fedora, Alpine), Windows (via WSL), macOS (Homebrew), dan Android (**Termux**).
+* **Sistem Operasi:** Linux (Proxmox LXC, Debian, Ubuntu, Arch, Fedora, Alpine), **Windows native** (PowerShell, tanpa WSL), Windows (via WSL), macOS (Homebrew), dan Android (**Termux**).
 * **Versi OpenCode:** Otomatis mendukung **OpenCode V1** (`provider` / `options`) dan **OpenCode V2** (`providers` / `settings`).
 
 Skema mana yang dipakai ditentukan dari isi config Anda, bukan dari tebakan:
@@ -62,18 +70,139 @@ Python 3 stdlib saja — tanpa dependensi eksternal.
 
 Pastikan **OpenCode** sudah terpasang di sistem Anda terlebih dahulu (jika belum, pasang lewat `curl -fsSL https://opencode.ai/install | bash` untuk V1 atau `curl -fsSL https://opencode.ai/v2/install | bash` untuk V2).
 
+Kebutuhan tambahan:
+
+* **Linux / macOS / Termux:** `python3` (≥ 3.8) — installer memasangnya otomatis bila paket manager dikenali.
+* **Windows:** **Python 3 ≥ 3.8** — installer mendeteksi `python`/`py -3`, lalu mencoba memasang lewat `winget` bila belum ada. Kalau `winget` tidak tersedia, pasang manual dari [python.org](https://www.python.org/downloads/windows/) dan centang **"Add python.exe to PATH"**.
+
 ## Instalasi Cepat
 
-Jalankan perintah berikut di terminal (Linux / LXC / WSL / macOS / Termux):
+Pilih sesuai sistem operasi kamu. **Link-nya berbeda** karena format skrip
+installer-nya berbeda: `.sh` untuk shell Unix, `.ps1` untuk PowerShell.
+
+### Linux / LXC / macOS / WSL / Termux
 
 ```bash
 curl -4fsSL https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.sh | bash
 ```
 
+### Windows native (tanpa WSL)
+
+Buka **PowerShell** — cukup PowerShell biasa, **tidak perlu Administrator**:
+
+```powershell
+irm https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.ps1 | iex
+```
+
+Kalau ingin memeriksa isi skrip dulu sebelum menjalankannya:
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+> **Kenapa `install.sh` tidak bisa dipakai di Windows?** Karena `install.sh`
+> adalah skrip **bash**. Di Command Prompt/PowerShell tidak ada `bash`, dan
+> tidak ada `sudo` — jadi installer Windows memakai PowerShell dan tidak pernah
+> meminta password sama sekali.
+
 Setelah selesai, jalankan tool dengan perintah:
 
 ```bash
 opencode-tools
+```
+
+```powershell
+# Windows
+opencode-tools
+```
+
+> Di Windows, **buka jendela terminal baru** dulu supaya perubahan PATH terbaca.
+
+### Beda perintah per platform (ringkas)
+
+| Platform | Installer | Perintah pasang |
+| --- | --- | --- |
+| Linux / LXC / macOS / WSL / Termux | `install.sh` | `curl -4fsSL .../install.sh \| bash` |
+| **Windows native** | `install.ps1` | `irm .../install.ps1 \| iex` |
+
+## Instalasi di Windows (Detail)
+
+### Apa yang dilakukan installer Windows
+
+```
+[1/4] Deteksi Windows + arsitektur (x86_64 / arm64; x86 ditolak)
+[2/4] Cek Python 3 >= 3.8, kalau tidak ada -> otomatis lewat winget
+[3/4] Unduh opencode-tools.py ke %LOCALAPPDATA%\OpenCodeTools\
+[4/4] Buat launcher .cmd, verifikasi --version, daftarkan ke PATH user
+      -> backup opencode.json ke opencode.json.pre-opencode-tools
+```
+
+Tidak ada `sudo`, tidak ada hak Administrator, dan tidak ada perubahan di luar
+folder `%LOCALAPPDATA%\OpenCodeTools` serta PATH milik user itu sendiri.
+
+### Perbedaan path: Linux vs Windows
+
+Ini yang **berbeda**, dan sudah disesuaikan otomatis oleh `opencode-tools.py`:
+
+| Item | Linux / macOS / Termux | Windows native |
+| --- | --- | --- |
+| Config OpenCode | `~/.config/opencode/opencode.json` | `%USERPROFILE%\.config\opencode\opencode.json` |
+| Bila `XDG_CONFIG_HOME` diset | `$XDG_CONFIG_HOME/opencode` | `%XDG_CONFIG_HOME%\opencode` |
+| Pengaturan tool | `~/.config/opencode/.sync_settings.json` | `%USERPROFILE%\.config\opencode\.sync_settings.json` |
+| Log sync | `~/.config/opencode/opencode-tools.log` | `%USERPROFILE%\.config\opencode\opencode-tools.log` |
+| Lokasi program | `/usr/local/bin/opencode-tools` | `%LOCALAPPDATA%\OpenCodeTools\opencode-tools.cmd` |
+| Python | `python3` | `python.exe` / `py -3` / install per-user |
+| Editor `AGENTS.md` | `nano` -> `vim` -> `vi` | `notepad.exe` (sudah bawaan) |
+| Password sudo | perlu untuk `/usr/local/bin` | **tidak ada** |
+
+> OpenCode di Windows tetap membaca folder `.config/opencode`, bukan `%APPDATA%`.
+> Jadi config tetap berada di `%USERPROFILE%\.config\opencode\`.
+
+### Hal khusus Windows yang sudah ditangani
+
+* **Warna ANSI/VT** — Windows 10 lama (conhost) belum mengaktifkan VT. Tool
+  mendeteksinya lewat `SetConsoleMode`; bila tidak didukung, warna dimatikan
+  otomatis supaya tidak muncul teks sampah seperti `←[91m`.
+* **Encoding** — semua baca/tulis file memakai UTF-8 eksplisit. Default Windows
+  (`cp1252`) bisa gagal pada karakter non-ASCII.
+* **`os.replace` terkunci** — antivirus/editor bisa memegang file; ada retry
+  singkat lalu fallback tulis langsung.
+* **`opencode.cmd`** — deteksi skema V1/V2 memakai `shell=True` karena
+  `.cmd`/`.bat` tidak bisa dieksekusi langsung oleh `subprocess`.
+* **Launcher `.cmd`** — ditulis dengan CRLF; `cmd.exe` tidak menerima LF saja.
+* **Alias Python palsu** — alias `python.exe` di `WindowsApps` (yang hanya
+  membuka Microsoft Store) diabaikan saat deteksi.
+
+### Variabel environment (opsional)
+
+| Variabel | Fungsi |
+| --- | --- |
+| `OPENCODE_TOOLS_REPO_RAW` | Ganti sumber raw (mirror / repo lokal) |
+| `OPENCODE_TOOLS_DIR` | Ganti folder target (default `%LOCALAPPDATA%\OpenCodeTools`) |
+| `OPENCODE_TOOLS_NO_CLEAR` | Jangan bersihkan layar |
+| `NO_COLOR` | Matikan warna ANSI |
+
+Contoh memasang dari mirror:
+
+```powershell
+$env:OPENCODE_TOOLS_REPO_RAW = "https://mirror.local/opencode-tools/main"
+irm "$env:OPENCODE_TOOLS_REPO_RAW/install.ps1" | iex
+```
+
+### Uninstall di Windows
+
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\OpenCodeTools"
+# lalu hapus folder itu dari PATH user (Environment Variables -> Path)
+```
+
+Config OpenCode tidak disentuh. Untuk memulihkan backup:
+
+```powershell
+Copy-Item "$env:USERPROFILE\.config\opencode\opencode.json.pre-opencode-tools" `
+          "$env:USERPROFILE\.config\opencode\opencode.json"
 ```
 
 ## Fitur Utama (v1.0.4)
@@ -88,7 +217,7 @@ opencode-tools
 * **\[5\] Hapus API / Provider:** Menghapus provider beserta seluruh modelnya.
 * **\[6\] Hapus Model:** Menghapus model tertentu dari provider yang dipilih (otomatis beralih ke mode `Custom` agar model yang dihapus tidak langsung masuk lagi saat sync).
 * **\[7\] Lihat Daftar Provider & Model:** Menampilkan seluruh provider, mode (`Auto`/`Custom`), URL, API key (dimaskir), dan daftar modelnya sekaligus.
-* **Error Log:** Mencatat kegagalan sinkronisasi ke `~/.config/opencode/opencode-tools.log`.
+* **Error Log:** Mencatat kegagalan sinkronisasi ke `~/.config/opencode/opencode-tools.log` (`%USERPROFILE%\.config\opencode\opencode-tools.log` di Windows).
 * **Auto-clear & jeda baca:** layar dibersihkan tiap kembali ke menu supaya output tidak menumpuk. Menu **[1]** dan **[2]** berhenti sejenak (`Tekan Enter ...`) agar log hasil sync sempat dibaca, sama seperti menu **[7]**. Lihat [Auto-Clear Layar](#auto-clear-layar).
 
 ### Auto-Clear Layar
@@ -107,6 +236,13 @@ NO_COLOR=1 opencode-tools
 
 # permanen untuk sesi shell
 export OPENCODE_TOOLS_NO_CLEAR=1
+opencode-tools
+```
+
+Di Windows (PowerShell):
+
+```powershell
+$env:OPENCODE_TOOLS_NO_CLEAR = "1"
 opencode-tools
 ```
 
@@ -172,10 +308,17 @@ Versi tersedia  : v1.0.1
 Pilih **1** untuk memasang, atau **2** kalau mau menundanya. Tidak ada paksaan —
 tool akan mengingatkan lagi lain waktu.
 
-**B. Masih di v0.1.2 atau lebih lama** → jalankan installer **satu kali**:
+**B. Masih di v0.1.2 atau lebih lama** → jalankan installer **satu kali**
+(pakai perintah sesuai platform kamu):
 
 ```bash
+# Linux / macOS / WSL / Termux
 curl -4fsSL https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.sh | bash
+```
+
+```powershell
+# Windows native
+irm https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.ps1 | iex
 ```
 
 Ini perlu karena fitur pembaruan mandiri baru ada sejak **v1.0.0**. Versi lama
@@ -190,6 +333,9 @@ sekali ini, pembaruan berikutnya cukup dari dalam tool.
 | `opencode-tools --check-update` | Cek saja. Exit code `1` bila ada versi baru, `0` bila sudah terbaru |
 | `opencode-tools --update` | Langsung pasang versi terbaru |
 | `opencode-tools --version` | Tampilkan versi terpasang |
+
+Semua perintah itu bekerja sama di Windows (`opencode-tools.cmd` meneruskan
+argumen apa adanya ke `opencode-tools.py`).
 
 ### Yang perlu diketahui
 
@@ -218,8 +364,8 @@ catatan pembaruan per versi.
 
 ### AGENTS Setting
 
-* **\[8\] Pasang `AGENTS.md` (Pengguna Baru):** Membuat template `AGENTS.md` di Global (`~/.config/opencode/AGENTS.md`), folder proyek saat ini, atau *custom path*.
-* **\[9\] Edit `AGENTS.md` (Auto-Cek/Install Nano):** Otomatis mencari file `AGENTS.md` (termasuk *custom path*), memilih editor yang tersedia (`$EDITOR` → `nano` → `vim` → `vi`), dan memasang `nano` otomatis sesuai OS jika belum ada.
+* **\[8\] Pasang `AGENTS.md` (Pengguna Baru):** Membuat template `AGENTS.md` di Global (`~/.config/opencode/AGENTS.md`, atau `%USERPROFILE%\.config\opencode\AGENTS.md` di Windows), folder proyek saat ini, atau *custom path*.
+* **\[9\] Edit `AGENTS.md` (Auto-Cek/Install Nano):** Otomatis mencari file `AGENTS.md` (termasuk *custom path*), memilih editor yang tersedia (`$EDITOR` → `nano` → `vim` → `vi`), dan memasang `nano` otomatis sesuai OS jika belum ada. **Di Windows** tidak perlu memasang apa pun — langsung membuka `notepad.exe` yang sudah bawaan.
 
 ## Keamanan Penulisan Config
 
@@ -230,11 +376,24 @@ catatan pembaruan per versi.
 
 ## Struktur File
 
+Linux / macOS / Termux (`~` = home):
+
 ```
 ~/.config/opencode/opencode.json          # config provider (dikelola tool ini)
 ~/.config/opencode/.sync_settings.json    # timeout + mode per provider
 ~/.config/opencode/.agents_paths.json     # daftar path AGENTS.md yang dipantau
 ~/.config/opencode/opencode-tools.log     # log kegagalan sync
+```
+
+Windows native (`%USERPROFILE%` = `C:\Users\<nama kamu>`):
+
+```
+%USERPROFILE%\.config\opencode\opencode.json          # config provider
+%USERPROFILE%\.config\opencode\.sync_settings.json    # timeout + mode per provider
+%USERPROFILE%\.config\opencode\.agents_paths.json     # daftar path AGENTS.md
+%USERPROFILE%\.config\opencode\opencode-tools.log     # log kegagalan sync
+%LOCALAPPDATA%\OpenCodeTools\opencode-tools.py         # program
+%LOCALAPPDATA%\OpenCodeTools\opencode-tools.cmd        # launcher
 ```
 
 ## Pengembangan

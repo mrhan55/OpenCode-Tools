@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+r"""
 OpenCode Tools by NETMEDIA
 Unofficial helper CLI untuk mengelola Custom Provider (CPS) dan `AGENTS.md`
 pada OpenCode.
@@ -7,6 +7,12 @@ pada OpenCode.
 Mendukung dua skema config OpenCode sekaligus (dideteksi otomatis):
   - V1 : ~/.config/opencode/opencode.json -> `provider`  + `options`
   - V2 : ~/.config/opencode/opencode.json -> `providers` + `settings`
+
+Lintas platform (edisi Windows native):
+  - Linux/macOS/Termux : ~/.config/opencode/opencode.json
+  - Windows native     : %USERPROFILE%\.config\opencode\opencode.json
+                         (atau %XDG_CONFIG_HOME%\opencode bila XDG_CONFIG_HOME diset)
+                         sesuai yang dibaca OpenCode saat berjalan di Windows.
 
 Python 3 stdlib saja. Tidak ada dependensi eksternal.
 """
@@ -23,15 +29,53 @@ import urllib.request
 
 VERSION = "1.0.4"
 
+IS_WIN = (os.name == "nt")
+
+
+def _config_home():
+    r"""Folder induk config OpenCode.
+
+    Linux/macOS/Termux: XDG_CONFIG_HOME atau ~/.config
+    Windows native    : %XDG_CONFIG_HOME% atau %USERPROFILE%\.config
+                        (OpenCode memakai .config/opencode juga di Windows)
+    """
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return xdg
+    if IS_WIN:
+        base = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+        return os.path.join(base, ".config")
+    return os.path.join(os.path.expanduser("~"), ".config")
+
+
 HOME = os.path.expanduser("~")
-CFG = os.path.join(HOME, ".config", "opencode", "opencode.json")
-SFILE = os.path.join(HOME, ".config", "opencode", ".sync_settings.json")
-APATHS = os.path.join(HOME, ".config", "opencode", ".agents_paths.json")
-LOGF = os.path.join(HOME, ".config", "opencode", "opencode-tools.log")
+CONFDIR = os.path.join(_config_home(), "opencode")
+CFG = os.path.join(CONFDIR, "opencode.json")
+SFILE = os.path.join(CONFDIR, ".sync_settings.json")
+APATHS = os.path.join(CONFDIR, ".agents_paths.json")
+LOGF = os.path.join(CONFDIR, "opencode-tools.log")
+
+_VT_OK = True
+if IS_WIN:
+    # Console klasik Windows (conhost) butuh VT aktif; kalau tidak, ANSI tampil
+    # sebagai teks sampah. Deteksi lalu matikan warna bila tidak didukung.
+    try:
+        import ctypes
+        _k = ctypes.windll.kernel32
+        _h = _k.GetStdHandle(-11)
+        _m = ctypes.c_uint32()
+        _VT_OK = bool(_k.GetConsoleMode(_h, ctypes.byref(_m))) and bool(
+            _k.SetConsoleMode(_h, _m.value | 0x0004)
+        )
+    except Exception:
+        _VT_OK = False
+    if not _VT_OK:
+        os.environ.setdefault("NO_COLOR", "1")
 
 R, G, Y, B, C, W, D, X = (
-    "\033[91m", "\033[92m", "\033[93m", "\033[94m",
-    "\033[96m", "\033[97m", "\033[90m", "\033[0m",
+    ("\033[91m", "\033[92m", "\033[93m", "\033[94m",
+     "\033[96m", "\033[97m", "\033[90m", "\033[0m")
+    if _VT_OK else ("", "", "", "", "", "", "", "")
 )
 
 BACK = ("0", "back", "b", "")
@@ -62,6 +106,34 @@ def out(msg=""):
     print(msg if tty else _strip_ansi(str(msg)))
 
 
+def _safe_write_json_atomic(path, data):
+    """Tulis JSON lewat file sementara di folder yang sama, lalu replace.
+
+    os.replace atomik di POSIX, tapi di Windows bisa gagal (WinError 5) bila
+    file tujuan sedang dipegang antivirus/editor. Retry singkat, lalu fallback
+    tulis langsung.
+    """
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.2 * (attempt + 1))
+        except OSError:
+            time.sleep(0.2 * (attempt + 1))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+
+
 def is_back(raw):
     return str(raw).strip().lower() in BACK
 
@@ -72,7 +144,7 @@ def is_back(raw):
 
 def load_settings():
     try:
-        with open(SFILE) as f:
+        with open(SFILE, encoding="utf-8") as f:
             d = json.load(f)
         if isinstance(d, dict):
             d.setdefault("timeout", DEFAULT_TIMEOUT)
@@ -85,12 +157,8 @@ def load_settings():
 
 
 def _atomic_write_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    _safe_write_json_atomic(path, data)
 
 
 def save_settings(d):
@@ -155,7 +223,15 @@ def is_v2_cli():
     if not exe:
         return False
     try:
-        res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=3)
+        argv = [exe, "--version"]
+        if IS_WIN and exe.lower().endswith((".cmd", ".bat")):
+            # File .cmd/.bat hanya bisa dieksekusi lewat cmd.exe
+            argv = subprocess.list2cmdline(argv)
+            sh = True
+        else:
+            sh = False
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=5,
+                             shell=sh, encoding="utf-8", errors="replace")
         return (res.stdout or "").strip().startswith("2.")
     except Exception:
         return False
@@ -175,7 +251,7 @@ def load_cfg():
     if not os.path.exists(CFG):
         rk = "providers" if is_v2_cli() else "provider"
         return {"$schema": "https://opencode.ai/config.json", rk: {}}
-    with open(CFG) as f:
+    with open(CFG, encoding="utf-8") as f:
         d = json.load(f)
     if not isinstance(d, dict):
         raise ValueError("opencode.json tidak berisi objek JSON di level atas")
@@ -241,7 +317,7 @@ def fetch_with_log(pid, url, key):
     out(f"{R}[ERR] {pid}: gagal sync -> {msg}{X}")
     try:
         os.makedirs(os.path.dirname(LOGF), exist_ok=True)
-        with open(LOGF, "a") as lf:
+        with open(LOGF, "a", encoding="utf-8") as lf:
             lf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {pid} ({url}): {msg}\n")
     except OSError:
         pass
@@ -640,7 +716,7 @@ def del_models(cfg):
 
 def save_apath(p):
     try:
-        with open(APATHS) as f:
+        with open(APATHS, encoding="utf-8") as f:
             ps = json.load(f)
         if not isinstance(ps, list):
             ps = []
@@ -653,7 +729,7 @@ def save_apath(p):
 
 def _saved_apaths():
     try:
-        with open(APATHS) as f:
+        with open(APATHS, encoding="utf-8") as f:
             ps = json.load(f)
         return ps if isinstance(ps, list) else []
     except Exception:
@@ -661,10 +737,10 @@ def _saved_apaths():
 
 
 def find_agents():
-    cands = [
-        os.path.join(HOME, ".config", "opencode", "AGENTS.md"),
-        os.path.abspath("AGENTS.md"),
-    ] + _saved_apaths()
+    cands = [os.path.join(CONFDIR, "AGENTS.md")] + _saved_apaths()
+    # Di Windows, "AGENTS.md di folder saat ini" adalah kasus umum; ikut dicari.
+    cands.append(os.path.abspath("AGENTS.md"))
+    cands += _saved_apaths()
     found = []
     for p in cands:
         ap = os.path.abspath(os.path.expanduser(str(p)))
@@ -674,7 +750,7 @@ def find_agents():
 
 
 def pick_new_agents():
-    g = os.path.join(HOME, ".config", "opencode", "AGENTS.md")
+    g = os.path.join(CONFDIR, "AGENTS.md")
     l = os.path.abspath("AGENTS.md")
     out(f"\nPilih lokasi AGENTS.md:\n"
         f"  [1] Default Global  : {g}\n"
@@ -706,7 +782,7 @@ def agents_init():
         return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(AGENTS_TEMPLATE)
     except OSError as e:
         out(f"{R}[ERR] Gagal menulis {path}: {e}{X}")
@@ -715,7 +791,18 @@ def agents_init():
     out(f"{G}[OK] AGENTS.md dipasang di: {path}{X}")
 
 
+def open_with_notepad(path):
+    """Editor bawaan Windows — tidak perlu memasang apa pun."""
+    try:
+        return subprocess.call(["notepad.exe", path]) == 0
+    except Exception:
+        out(f"{R}[ERR] Gagal membuka Notepad. Edit manual: {path}{X}")
+        return False
+
+
 def install_nano():
+    if IS_WIN:
+        return False
     termux = "com.termux" in os.environ.get("PREFIX", "")
     pre = "" if (termux or os.geteuid() == 0 or not shutil.which("sudo")) else "sudo "
     if termux and shutil.which("pkg"):
@@ -736,7 +823,9 @@ def install_nano():
 
 
 def pick_editor():
-    for e in (os.environ.get("EDITOR"), os.environ.get("VISUAL"), "nano", "vim", "vi"):
+    seq = (os.environ.get("EDITOR"), os.environ.get("VISUAL"))
+    seq += ("notepad", "notepad.exe") if IS_WIN else ("nano", "vim", "vi")
+    for e in seq:
         if e and shutil.which(e):
             return e
     return None
@@ -767,12 +856,21 @@ def agents_edit():
             return
     ed = pick_editor()
     if not ed:
+        if IS_WIN:
+            out(f"{D}    Membuka Notepad...{X}")
+            if not open_with_notepad(path):
+                out(f"{R}[ERR] Gagal membuka editor. Edit manual: {path}{X}")
+            return
         out(f"{Y}[*] Editor belum ada, mencoba memasang nano...{X}")
         if install_nano() and shutil.which("nano"):
             ed = "nano"
         else:
             out(f"{R}[ERR] Gagal memasang editor. Edit manual: {path}{X}")
             return
+    # Notepad di Windows tidak selalu punya entry di PATH untuk shell=False
+    if IS_WIN and ed.lower() in ("notepad", "notepad.exe"):
+        open_with_notepad(path)
+        return
     subprocess.call([ed, path])
 
 
@@ -835,6 +933,11 @@ def banner(cfg):
         "[0] Keluar",
     ])
 
+
+INSTALL_PS_URL = (
+    os.environ.get("OPENCODE_TOOLS_INSTALL_PS_URL")
+    or "https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.ps1"
+)
 
 UPDATE_URL = (
     os.environ.get("OPENCODE_TOOLS_UPDATE_URL")
@@ -985,8 +1088,12 @@ def self_update():
         os.replace(tmp, target)
     except PermissionError:
         out(f"{R}[ERR] Tidak punya izin menulis ke {target}.{X}")
-        out(f"{D}    Jalankan ulang installer (butuh sudo):{X}")
-        out(f"{D}    curl -4fsSL https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.sh | bash{X}")
+        if IS_WIN:
+            out(f"{D}    Jalankan ulang installer Windows (PowerShell):{X}")
+            out(f"{D}    irm {INSTALL_PS_URL} | iex{X}")
+        else:
+            out(f"{D}    Jalankan ulang installer (butuh sudo):{X}")
+            out(f"{D}    curl -4fsSL https://raw.githubusercontent.com/mrhan55/OpenCode-Tools/main/install.sh | bash{X}")
         return False
     except Exception as e:
         out(f"{R}[ERR] Gagal update: {type(e).__name__}: {e}{X}")
